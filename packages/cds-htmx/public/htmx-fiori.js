@@ -454,7 +454,8 @@ function hfLoadMessages() {
 }
 
 // the browser tab follows the object's title while it is edited
-document.addEventListener('hf:title', e => { const title = e.detail?.value ?? e.detail; if (typeof title === 'string' && title) document.title = title })
+// (a page started by a shell leaves the tab to it)
+document.addEventListener('hf:title', e => { const title = e.detail?.value ?? e.detail; if (typeof title === 'string' && title && !document.querySelector('[data-hf-shell]')) document.title = title })
 
 document.addEventListener('hf:messages', e => {
   const { set = [], clear = [], reset = false } = e.detail?.value ?? e.detail ?? {}
@@ -471,6 +472,14 @@ document.addEventListener('hf:messages', e => {
 document.addEventListener('htmx:after:swap', hfLoadMessages)
 document.addEventListener('DOMContentLoaded', hfLoadMessages)
 document.addEventListener('hf:ready', hfLoadMessages)
+
+// ---------- time zone: the server renders dates and times in the zone of this browser ----------
+// (a header on every htmx request; the cookie is for a full page load, which cannot carry one)
+const hfTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+if (hfTimeZone) {
+  document.cookie = `hf-tz=${encodeURIComponent(hfTimeZone)}; path=/; SameSite=Lax`
+  document.addEventListener('htmx:config:request', e => { e.detail.ctx.request.headers['X-Hf-Timezone'] = hfTimeZone })
+}
 
 // ---------- row click: ignore clicks on the row's own controls ----------
 // A bracketed `hx-trigger="click[...]"` filter makes htmx compile the expression with `new Function`, which a CSP
@@ -843,7 +852,7 @@ const hfLocalTime = iso => {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
   const two = n => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}${date.getSeconds() ? `:${two(date.getSeconds())}` : ''}`
 }
 function hfInitDateTimes() {
   for (const input of document.querySelectorAll('input[type=datetime-local][data-hf-utc]')) {
@@ -1156,6 +1165,38 @@ function hfConfirmPopover(anchor, { text, ok }) {
     button.focus()
   })
 }
+
+// ---------- Save waits for what was typed into date and time inputs ----------
+// As in Fiori elements, an input holding something that is not a date, time or time zone keeps the draft from being saved: the
+// message popover opens instead. A Save clicked while such an input is still being read goes on once the answer is there.
+const hfParsedInput = '[data-hf-temporal] input, input[data-hf-parsed]'
+const hfReading = new Set()
+let hfSaveWaiting = null
+document.addEventListener('htmx:before:request', e => { if (e.target.matches?.(hfParsedInput)) hfReading.add(e.target) })
+document.addEventListener('htmx:finally:request', e => {
+  if (!hfReading.delete(e.target) || hfReading.size || !hfSaveWaiting) return
+  const button = hfSaveWaiting
+  hfSaveWaiting = null
+  setTimeout(() => { if (button.isConnected) button.click() }, 0)
+})
+const hfUnreadInput = () => hfMessages.list.some(m => m.typed != null && hfOpPage()?.querySelector(`[data-hf-field="${CSS.escape(m.path)}"] input`)?.value === m.typed)
+window.addEventListener('click', e => {
+  const save = e.target.closest?.('[hx-post$="/$save"]')
+  if (!save) return
+  for (const input of hfReading) if (!input.isConnected) hfReading.delete(input)
+  if (!hfReading.size && !hfUnreadInput()) return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  if (hfReading.size) { hfSaveWaiting = save; return }
+  // (leaving the field for the button can still bring a swap, which closes popovers)
+  setTimeout(() => { hfOpenMessages = true; hfOpenMessagePopover() }, 500)
+}, true)
+// a refused input saves nothing
+document.addEventListener('hf:messages', e => {
+  if (!(e.detail?.value ?? e.detail)?.set?.some(m => m.typed != null)) return
+  const status = hfOpPage()?.querySelector('.hf-draft-status')
+  if (status) status.textContent = ''
+})
 
 let hfOpenMessages = false
 function hfOpenMessagePopover() {

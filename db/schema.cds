@@ -54,10 +54,17 @@ entity Categories : cuid {
 
 // A draft root with a tree inside it (the tree is a composition of the root, shown as the hierarchy table of its Object Page):
 // the Fiori elements reference sample for the htmx tree table in an Object Page, edited together with the root's draft
-entity Catalogs : cuid {
-  name   : String(111) @mandatory;
-  descr  : String(1111);
-  topics : Composition of many Topics on topics.catalog = $self;
+// It also carries one property of each date and time type: the Fiori elements reference for how they are formatted and edited
+entity Catalogs : cuid, managed {
+  name        : String(111) @mandatory;
+  descr       : String(1111);
+  openedOn    : Date;
+  opensAt     : Time;
+  publishedAt : DateTime;
+  indexedAt   : Timestamp;
+  reviewedAt  : DateTime; // shown in the time zone of `reviewZone` (Common.Timezone)
+  reviewZone  : String(64);
+  topics      : Composition of many Topics on topics.catalog = $self;
 }
 
 entity Topics : cuid {

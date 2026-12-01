@@ -5,7 +5,6 @@ const { html, raw: rawHtml } = require('../render/html')
 const cache = require('../model/cache')
 const i18n = require('../i18n')
 const { keyElements, entityDef, resolveElement } = require('../annotations/edm')
-const { evaluate } = require('../annotations/expressions')
 const keysLib = require('../keys')
 const draftMessages = require('../data/draft-messages')
 const { cellText } = require('../render/table')
@@ -105,7 +104,7 @@ module.exports = {
     const sectionId = ids.opSection(facet.id)
     const tableUrl = `${base}/${entitySetPath}/${nav.set}/$table`
     const query = Object.fromEntries(Object.entries(req.query).filter(([k]) => k === '$search' || k === '$orderby'))
-    const rows = objectPageRender.sectionRowsHtml(facet, page.rows, keyNames, { basePath: base, entitySetPath, bundle, t: i18n.t, isDraft: parentKeys.IsActiveEntity === false })
+    const rows = objectPageRender.sectionRowsHtml(facet, page.rows, keyNames, { basePath: base, entitySetPath, bundle, t: i18n.t, isDraft: parentKeys.IsActiveEntity === false, locale: cds.context.locale })
     const growing = objectPageRender.sectionGrowing(sectionId, tableUrl, { skip: skip + page.rows.length, hasMore: page.hasMore, count: page.count, bundle, t: i18n.t, query, locale: cds.context.locale })
     res.set('Content-Type', 'text/html').send(String(html`${rows}<hx-partial hx-target="#${sectionId}-count" hx-swap="innerHTML"> (${formatCount(page.count, cds.context.locale)})</hx-partial><hx-partial hx-target="#${sectionId}-growing" hx-swap="outerHTML">${growing}</hx-partial>`))
   },
@@ -172,7 +171,7 @@ module.exports = {
     if (fcl) ids.setColumn(fcl.column)
     if (keys) this.trackView(req, { entityType, keys, contextPath, entitySetPath })
     const title = keys
-      ? evaluate(opLayout.header?.title?.Value, row) ?? opLayout.header?.typeName ?? segments[segments.length - 1].set
+      ? objectPageRender.headerValue(opLayout.header?.title?.Value, opLayout.header?.titleField, row, cds.context.locale) ?? opLayout.header?.typeName ?? segments[segments.length - 1].set
       : i18n.t(bundle, 'NewObject').replace('{0}', opLayout.header?.typeName ?? '')
     const trail = [
       { label: i18n.t(bundle, 'Home'), href: '' },
@@ -196,8 +195,8 @@ module.exports = {
     })
     if (messages?.length) body = html`${rawHtml(this.messagesPartial(messages))}${body}`
     if (status) res.status(status)
-    // the browser tab, as in Fiori elements: "<object title> - <entity set>"
-    this.render(req, res, { title: `${title} - ${segments[segments.length - 1].set}`, body, keepMessages: !!messages?.length, fcl })
+    // the browser tab of a page opened without a shell, in the form the shell gives to the launchpad
+    this.render(req, res, { title: objectPageRender.pageTitle(opLayout, row, { bundle, t: i18n.t, locale: cds.context.locale, editMode }), body, keepMessages: !!messages?.length, fcl })
   },
 
   /** A page whose object is gone: a draft that was saved or discarded (browser back/forward onto its URL)

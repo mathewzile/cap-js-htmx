@@ -1,4 +1,5 @@
 const cds = require('@sap/cds')
+const temporal = require('./data/temporal')
 const express = require('express')
 const HttpAdapter = require('@sap/cds/lib/srv/protocols/http')
 const layout = require('./render/layout')
@@ -164,7 +165,7 @@ class HtmxAdapter extends HttpAdapter {
   /** Remembers what this browser page is looking at (the `X-Htmx-Client` header every request of a
    *  page carries, §4.1), so side effects and server events know which clients to push to. */
   viewOf(req, view) {
-    return { service: this.service.name, servicePath: this.odataServicePath(), basePath: this.basePath(req), app: req.htmxApp, ...view }
+    return { service: this.service.name, servicePath: this.odataServicePath(), basePath: this.basePath(req), app: req.htmxApp, timeZone: temporal.timeZone(), ...view }
   }
 
   trackView(req, view) {
@@ -229,7 +230,8 @@ class HtmxAdapter extends HttpAdapter {
     // `req.hfFailure`: a handler that wants to answer an error itself, AFTER the transaction rolled back
     // (CAP persists draft messages from the rollback of a failed activation, so the error must propagate)
     // In a Flexible Column Layout the ids of the page depend on its column (render/ids.js): the request path says which one
-    const run = (req, res) => srv.tx(req, tx => fn.call(this, req, res, this.timed(req, res, tx)))
+    // dates and times are shown in the browser's time zone (data/temporal.js)
+    const run = (req, res) => temporal.inTimeZone(temporal.zoneOfRequest(req), () => srv.tx(req, tx => fn.call(this, req, res, this.timed(req, res, tx))))
     return (req, res, next) => {
       const column = this.fclColumnOfPath(req)
       return (column == null ? run(req, res) : ids.inColumn(column, () => run(req, res))).catch(err => req.hfFailure ? req.hfFailure(err) : next(err))

@@ -11,6 +11,7 @@ const ids = require('../render/ids')
 const { partial } = require('../render/html')
 const { rowMarkup, rowId, isNumericColumn } = require('../render/table')
 const i18n = require('../i18n')
+const temporal = require('../data/temporal')
 const { config, appRoot } = require('../config')
 const { keyElements, entityDef } = require('../annotations/edm')
 
@@ -89,7 +90,7 @@ function publish(client, parts) {
  *  client's user (server-triggered events). */
 /** Rendered with the ids of the page's own Flexible Column Layout column (`view.column`), not those of the request that happens to push. */
 function pushObjectPage(tx, client, view, targets) {
-  return ids.inColumn(view.column, () => pushObjectPageIn(tx, client, view, targets))
+  return temporal.inTimeZone(view.timeZone, () => ids.inColumn(view.column, () => pushObjectPageIn(tx, client, view, targets)))
 }
 
 async function pushObjectPageIn(tx, client, view, targets) {
@@ -100,7 +101,7 @@ async function pushObjectPageIn(tx, client, view, targets) {
   const page = await loadObjectPage(tx, { service, servicePath, entityType, keys, contextPath, appRoot: appRoot(), locale, app: view.app, need })
   if (!page) return
   const ctx = {
-    basePath, entitySetPath, bundle: page.bundle, t: i18n.t,
+    basePath, entitySetPath, bundle: page.bundle, t: i18n.t, locale,
     valueLists: page.valueLists, children: page.children, trail: []
   }
   publish(client, objectPageRender.sideEffectParts(page.layout, page.row, ctx, {
@@ -118,7 +119,7 @@ async function bindingParts(tx, view, { path, source, appRoot: root, locale, app
   const need = objectPageRender.partsNeeds(layout, { properties: [path] })
   const page = await loadObjectPage(tx, { service: view.service, servicePath: view.servicePath, entityType: view.entityType, keys: view.keys, contextPath: view.contextPath, appRoot: root, locale, app, editing: true, need })
   if (!page) return { parts: [], layout: null, row: null }
-  const ctx = { basePath: view.basePath, entitySetPath: view.entitySetPath, bundle: page.bundle, t: i18n.t, valueLists: page.valueLists, children: page.children, trail: [] }
+  const ctx = { basePath: view.basePath, entitySetPath: view.entitySetPath, bundle: page.bundle, t: i18n.t, locale, valueLists: page.valueLists, children: page.children, trail: [] }
   const parts = [
     ...objectPageRender.sideEffectParts(page.layout, page.row, ctx, { properties: [path], exclude: source ? ['#' + source] : [] }),
     ...objectPageRender.visibilityParts(page.layout, page.row, ctx, [path])
@@ -219,7 +220,7 @@ async function pushListRow(tx, client, { srv, servicePath, entityType, view, key
   const numeric = [...layout.table.columns, ...(layout.table.extraColumns ?? [])].map(col => isNumericColumn(col, [row]))
   publish(client, [{
     target: '#' + rowId(keyNames, row), swap: 'outerMorph',
-    html: rowMarkup(layout, row, { basePath: view.basePath, entitySetPath: view.set, keyNames, bundle: cache.bundleFor({ appRoot: appRoot(), locale: client.locale, app: view.app }), t: i18n.t, numeric, selectable: true, locale: client.locale })
+    html: temporal.inTimeZone(view.timeZone, () => rowMarkup(layout, row, { basePath: view.basePath, entitySetPath: view.set, keyNames, bundle: cache.bundleFor({ appRoot: appRoot(), locale: client.locale, app: view.app }), t: i18n.t, numeric, selectable: true, locale: client.locale }))
   }])
 }
 

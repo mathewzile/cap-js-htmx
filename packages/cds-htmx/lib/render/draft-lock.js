@@ -1,4 +1,5 @@
 const { html } = require('./html')
+const { timeZone } = require('../data/temporal')
 
 /** The marker of an object somebody else has unsaved changes on (a draft of another user), as Fiori elements shows it: an icon, in the
  *  List Report followed by "Unsaved changes by <name>" (`withText`), in the Object Page header the icon alone. Either opens a popover:
@@ -23,7 +24,7 @@ function lockMarker(row, { bundle, t, locale, withText = false }) {
 function dateTime(value, locale) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return String(value)
-  try { return new Intl.DateTimeFormat(locale || 'en', { dateStyle: 'medium', timeStyle: 'medium' }).format(date) } catch { return date.toISOString() }
+  try { return new Intl.DateTimeFormat(locale || 'en', { dateStyle: 'medium', timeStyle: 'medium', timeZone: timeZone() }).format(date) } catch { return date.toISOString() }
 }
 
 module.exports = { lockMarker }

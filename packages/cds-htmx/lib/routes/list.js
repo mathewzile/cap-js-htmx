@@ -202,7 +202,7 @@ module.exports = {
     const { rows, hasMore } = await treeLib.childrenOf(tx, cds.model, entityType, layout, { node, level, query: req.query, skip, limit: config().treeChildrenPage })
     const keyNames = keyElements(entityDef(cds.model, entityType)).map(k => k.name)
     const bundle = cache.bundleFor(opts)
-    const ctx = { basePath: this.basePath(req), entitySetPath: req.params.Set, keyNames, bundle, t: i18n.t }
+    const ctx = { basePath: this.basePath(req), entitySetPath: req.params.Set, keyNames, bundle, t: i18n.t, locale: cds.context.locale }
     // a node with more children than a page: the last row loads the next page (replacing itself)
     const next = new URLSearchParams({ ...req.query, node, level: String(level), $skip: String(skip + rows.length) })
     const more = hasMore ? listReportRender.moreChildrenRow(layout, { level, href: `${ctx.basePath}/${req.params.Set}/$children?${next}`, ...ctx }) : html``

@@ -5,6 +5,8 @@ const feDefaults = require('./fe-defaults')
 const { typeFromUrl } = require('../annotations/vocab')
 const { resolveElement } = require('../annotations/edm')
 const { buildHierarchy } = require('./hierarchy')
+const { buildField } = require('./fields')
+const { isTemporal } = require('../data/temporal')
 
 /** `@UI.FieldGroup#Extra` / `@Communication.Contact` -> `{ termKey: 'UI.FieldGroup', qualifier: 'Extra' }`,
  *  the shape `AnnotationStore.get(target, term, qualifier)` expects. Returns `undefined` for anything
@@ -112,7 +114,7 @@ function buildFacet(model, store, entityType, facet, pageSettings) {
       case 'FieldGroup':
         return { ...base, kind: 'ReferenceFacet', content: { kind: 'form', fields: (value?.Data || []).map(r => buildColumn(store, entityType, r)) } }
       case 'DataPoint':
-        return { ...base, kind: 'ReferenceFacet', content: { kind: 'dataPoint', dataPoint: value } }
+        return { ...base, kind: 'ReferenceFacet', content: { kind: 'dataPoint', dataPoint: value, ...temporalField('field', store, entityType, value?.Value) } }
       case 'Contact':
         return { ...base, kind: 'ReferenceFacet', content: { kind: 'contact', contact: value } }
       case 'Chart':
@@ -127,6 +129,13 @@ function buildFacet(model, store, entityType, facet, pageSettings) {
   }
 
   return { ...base, kind: 'ReferenceFacet', content: { kind: 'unknown', target: facet.Target } }
+}
+
+/** `{ [key]: field }` when a header value (a `$Path`) is a date or a time: the property says how it is formatted (and in which time
+ *  zone). Nothing for any other value, which is shown as it is. */
+function temporalField(key, store, entityType, value) {
+  const field = typeof value?.$Path === 'string' ? buildField(store, entityType, value.$Path) : undefined
+  return isTemporal(field?.type) ? { [key]: field } : {}
 }
 
 /** Builds the `OPLayout` for one entity type/navigation (§3.2), from the `AnnotationStore` plus an
@@ -147,6 +156,8 @@ function buildObjectPage(model, store, entityType, { pageSettings } = {}) {
       typeNamePlural: headerInfo.TypeNamePlural,
       title: headerInfo.Title,
       description: headerInfo.Description,
+      ...temporalField('titleField', store, entityType, headerInfo.Title?.Value),
+      ...temporalField('descriptionField', store, entityType, headerInfo.Description?.Value),
       typeImageUrl: headerInfo.TypeImageUrl,
       imageUrl: headerInfo.ImageUrl,
       initials: headerInfo.Initials

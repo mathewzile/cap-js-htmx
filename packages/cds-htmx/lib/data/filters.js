@@ -5,6 +5,10 @@
  *  matching how FE's own filter bar only ever sends values for fields it rendered.
  *  Special case: `f.EditingStatus` maps to draft-state WHERE logic (not a model element). */
 
+const cds = require('@sap/cds')
+const temporal = require('./temporal')
+const { dateRange, isNotSpecified } = require('./date-operators')
+
 /** A date-time filter value as the UTC instant the column holds (`2026-10-23T08:30:00.000Z`): the page sends exactly that, any other
  *  ISO form (an offset, no zone = UTC) is converted; anything that is no date-time is left alone (it just matches nothing). */
 function instant(raw) {
@@ -12,6 +16,41 @@ function instant(raw) {
   const date = new Date(/(?:Z|[+-]\d\d:?\d\d)$/i.test(raw) ? raw : `${raw}Z`)
   return Number.isNaN(date.getTime()) ? raw : date.toISOString()
 }
+
+const isoWall = /^\d{4}-\d\d-\d\dT\d\d:\d\d/
+const nextDay = day => new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
+const shift = (iso, ms) => new Date(Date.parse(iso) + ms).toISOString()
+
+/** A typed date-time (as the user writes it, or ISO) as a UTC instant, or null. */
+function typedInstant(text) {
+  const value = isoWall.test(text) ? instant(text) : temporal.parseTemporal(text, 'cds.DateTime', { locale: cds.context?.locale })
+  return value && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : null
+}
+
+/** What a date-time field's value stands for: an operator (days of the user's time zone, or the last / next minutes and hours),
+ *  "from - to", or one moment (to the second). */
+function momentsWhere(column, text) {
+  if (isNotSpecified(text)) return [column, 'is', 'null']
+  const between = (from, before) => [column, '>=', val(from), 'and', column, '<', val(before)]
+  const recent = /^(last|next) (\d+) (minute|hour)s$/i.exec(text.trim())
+  if (recent) {
+    const span = Number(recent[2]) * (recent[3].toLowerCase() === 'hour' ? 3600000 : 60000)
+    const now = new Date().toISOString()
+    return recent[1].toLowerCase() === 'last' ? between(shift(now, -span), shift(now, 1000)) : between(now, shift(now, span))
+  }
+  const zone = temporal.timeZone()
+  const days = dateRange(text, temporal.wallNow(zone))
+  const midnight = day => new Date(temporal.instantOf(day, '00:00:00', zone)).toISOString()
+  if (days) return between(midnight(days[0]), midnight(nextDay(days[1])))
+  const one = typedInstant(text)
+  if (one) return between(one, shift(one, 1000))
+  const ends = text.split(/\s+[-–]\s+/).map(typedInstant)
+  if (ends.length === 2 && ends.every(Boolean)) return between(ends[0], shift(ends[1], 1000))
+  return [column, '=', val(text)] // nothing of the kind: matches nothing
+}
+
+/** A day typed as the user writes dates, as the column holds it. */
+const typedDay = text => /^\d{4}-\d\d-\d\d$/.test(text) ? text : temporal.parseTemporal(text, 'cds.Date', { locale: cds.context?.locale }) ?? text
 
 const OPS = { eq: '=', ge: '>=', le: '<=', gt: '>', lt: '<', ne: '!=' }
 const KEY = /^f\.([^.]+)(?:\.(ge|le|gt|lt|ne|eq))?$/
@@ -65,12 +104,17 @@ function parseFilters(query, layout) {
     if (!field) continue // whitelist: not a rendered filter-bar field -> ignore
     const rawValues = (Array.isArray(raw) ? raw : [raw]).filter(v => typeof v === 'string' && v !== '')
     if (!rawValues.length) continue
+    if (op === 'eq' && field.edmType === 'Edm.DateTimeOffset' && rawValues.length === 1 && !/[;*<>]|\.\.\.|^!/.test(rawValues[0])) {
+      if (clauses.length) clauses.push('and')
+      clauses.push({ xpr: momentsWhere(ref(field.cqlPath), rawValues[0]) })
+      continue
+    }
     if (op === 'eq' && rawValues.some(v => isCondition(v, field))) {
       const where = conditionsToWhere(field, rawValues.flatMap(v => v.split(';')).filter(v => v !== ''))
       if (where.length) { if (clauses.length) clauses.push('and'); clauses.push(...where) }
       continue
     }
-    const values = rawValues.map(v => field.edmType === 'Edm.DateTimeOffset' ? instant(v) : coerce(v, field))
+    const values = rawValues.map(v => field.edmType === 'Edm.DateTimeOffset' ? instant(v) : isDate(field) ? typedDay(v) : coerce(v, field))
     if (clauses.length) clauses.push('and')
     if (op === 'eq' && values.length > 1) clauses.push(ref(field.cqlPath), 'in', { list: values.map(val) })
     else clauses.push(ref(field.cqlPath), OPS[op], val(values[0]))
@@ -81,8 +125,8 @@ function parseFilters(query, layout) {
 
 /** The "Define Conditions" dialog and typing write FE's condition syntax into the field: `a;b` (any of),
  *  `*a*` contains, `a*` starts with, `*a` ends with, `!a` not equal. A plain value stays a plain equality. */
-const { dateRange, isNotSpecified } = require('./date-operators')
 const isDate = field => field?.edmType === 'Edm.Date'
+const today = () => temporal.wallNow(temporal.timeZone()) // the day it is for the user
 const isCondition = (v, field) => (isDate(field) && (!!dateRange(v) || isNotSpecified(v))) || /[;*<>]|\.\.\./.test(v) || v.startsWith('!')
 const COMPARE = /^(<=|>=|<|>)(.+)$/
 const COMPARE_OP = { '<': '<', '<=': '<=', '>': '>', '>=': '>=' }
@@ -94,7 +138,7 @@ function conditionsToWhere(field, tokens) {
   for (const token of tokens) {
     if (token.startsWith('!')) { excluded.push(token.slice(1)); continue }
     if (isDate(field) && isNotSpecified(token)) { included.push([column, 'is', 'null']); continue }
-    const days = isDate(field) ? dateRange(token) : undefined
+    const days = isDate(field) ? dateRange(token, today()) : undefined
     if (days) { included.push([{ xpr: [column, '>=', val(days[0]), 'and', column, '<=', val(days[1])] }]); continue }
     const compare = COMPARE.exec(token)
     if (compare) { included.push([column, COMPARE_OP[compare[1]], val(coerce(compare[2], field))]); continue }

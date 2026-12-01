@@ -1,19 +1,28 @@
 const { html, raw } = require('./html')
 const ids = require('./ids')
+const cds = require('@sap/cds')
+const { temporalInput } = require('./temporal-input')
 
 /** One filter-bar field: label above input (Horizon convention, §3.4 `form-item.md`). Fixed-value
  *  lists render as a select, other value lists as an input with a value-help icon (FE look); all
  *  other types stay plain text inputs. */
 /** A date filter restricted to one value or one range (`Capabilities.FilterRestrictions/FilterExpressionRestrictions`
- *  `SingleValue`/`SingleRange`) is a date picker, as in FE: the browser's own calendar popup in an input of the
- *  Fiori look. A range is one control holding "from – to"; it sends `f.<path>.ge` and `f.<path>.le`. A `DateTimeOffset`
- *  property gets the same with date and time (`datetime-local`): the browser shows its own time zone, and the page script sends
- *  the instant as UTC (`2026-10-23T08:30:00.000Z`), so a reloaded URL means the same in any time zone; the server renders the
- *  value into `data-hf-utc` and the script turns it back into the local time. */
+ *  `SingleValue`/`SingleRange`) is FE's dynamic date range: the page script turns the inputs rendered here into one input with
+ *  FE's list of choices and calendar. A single day sends `f.<path>` (the day or an operator); a range sends `f.<path>.ge` /
+ *  `.le`, or an operator or typed text as `f.<path>`. A `DateTimeOffset` range holds the browser's local time in its
+ *  `datetime-local` inputs and sends the instant as UTC (`2026-10-23T08:30:00.000Z`), so a reloaded URL means the same in any
+ *  time zone (the server renders it into `data-hf-utc`); a single `DateTimeOffset` is a date-time input with FE's picker. */
 function datePicker(field, query, id, name) {
   if (field.edmType === 'Edm.DateTimeOffset') return dateTimePicker(field, query, id, name)
   if (field.filterExpression === 'SingleValue') {
-    return html`<input id="${id}" name="${name}" type="date" class="fd-input hf-date-input" value="${query?.[name] ?? ''}" data-hf-picker="value">`
+    // a day, or one of FE's single-day operators: only the input that holds it has the name (the page script moves it)
+    const value = query?.[name] ?? ''
+    const day = /^\d{4}-\d\d-\d\d$/.test(value)
+    return html`
+    <div class="fd-input hf-date-range" role="group" aria-labelledby="${id}--label" data-hf-picker="single">
+      <input id="${id}"${day || !value ? html` name="${name}"` : html``} type="date" class="hf-date-range__input" value="${day ? value : ''}" aria-label="${field.label}">
+      <input type="hidden"${day || !value ? html`` : html` name="${name}"`} value="${day ? '' : value}" data-hf-date-operator>
+    </div>`
   }
   return html`
     <div class="fd-input hf-date-range" role="group" aria-labelledby="${id}--label" data-hf-picker="range">
@@ -27,13 +36,16 @@ function datePicker(field, query, id, name) {
 function dateTimePicker(field, query, id, name) {
   const utc = key => query?.[key] ?? ''
   if (field.filterExpression === 'SingleValue') {
-    return html`<input id="${id}" name="${name}" type="datetime-local" class="fd-input hf-date-input" data-hf-utc="${utc(name)}" data-hf-picker="value">`
+    // FE's date-time picker: the input of an Object Page, holding what is typed or picked
+    const locale = cds.context?.locale
+    return temporalInput({ type: 'cds.DateTime' }, {}, query?.[name] || null, { common: html`id="${id}" name="${name}"`, locale, cls: ' hf-date-time' })
   }
   return html`
     <div class="fd-input hf-date-range hf-date-range--time" role="group" aria-labelledby="${id}--label" data-hf-picker="range">
-      <input id="${id}" name="${name}.ge" type="datetime-local" class="hf-date-range__input" data-hf-utc="${utc(`${name}.ge`)}" aria-label="${field.label} (from)">
+      <input id="${id}" name="${name}.ge" type="datetime-local" step="1" class="hf-date-range__input" data-hf-utc="${utc(`${name}.ge`)}" aria-label="${field.label} (from)">
       <span class="hf-date-range__dash" aria-hidden="true">–</span>
-      <input name="${name}.le" type="datetime-local" class="hf-date-range__input" data-hf-utc="${utc(`${name}.le`)}" aria-label="${field.label} (to)">
+      <input name="${name}.le" type="datetime-local" step="1" class="hf-date-range__input" data-hf-utc="${utc(`${name}.le`)}" aria-label="${field.label} (to)">
+      <input type="hidden" name="${name}" value="${query?.[name] ?? ''}" data-hf-date-operator>
     </div>`
 }
 

@@ -2,12 +2,14 @@ const { html, raw } = require('./html')
 const ids = require('./ids')
 const { chartSvg } = require('./chart')
 const { evaluate, paths: pathsOf } = require('../annotations/expressions')
-const { formField, fieldLabel, isIntentAction, intentButton } = require('./field')
+const { formField, fieldText, fieldLabel, isIntentAction, intentButton } = require('./field')
+const { isTemporal } = require('../data/temporal')
 const { lockMarker } = require('./draft-lock')
 const { rowsHtml, tableHead, columnVisibilityStyle, rowHref, treeAttributes, treeMoveButtons, treeExpandButtons, sectionGrowing } = require('./table')
 const { exportSplitButton } = require('./list-report')
 const { formatCount } = require('../data/format')
 const { criticalityClass } = require('../data/format')
+const { formatTemporal } = require('../data/temporal')
 const { toast } = require('./toast')
 const { canEdit, canDelete } = require('../model/edit-capabilities')
 const fclRender = require('./fcl')
@@ -41,8 +43,14 @@ function ratingIndicator(value, max) {
 }
 
 /** `UI.DataPoint` (header facet or section, §3.2): Title + a criticality-colored number/rating. */
-function dataPointBlock(label, dp, row, id) {
-  const value = evaluate(dp.Value, row)
+/** A header value: a date or time is formatted like the property it comes from (`field`), anything else shown as it is. */
+const headerValue = (expr, field, row, locale) => {
+  const value = evaluate(expr, row)
+  return value != null && isTemporal(field?.type) ? fieldText(field, row, { locale }) : value
+}
+
+function dataPointBlock(label, dp, row, id, { field, locale } = {}) {
+  const value = headerValue(dp.Value, field, row, locale)
   const cls = criticalityClass(evaluate(dp.Criticality, row))
   let display
   if (value == null) display = html`–`
@@ -57,7 +65,7 @@ function dataPointBlock(label, dp, row, id) {
 
 /** `Communication.Contact` (§3.2 Communication): a small label/value block per contact field
  *  present in the record -- shapes vary (`email`/`tel` are arrays of `{address}`/`{uri}` records). */
-function contactBlock(label, contact, row, id) {
+function contactBlock(label, contact, row, id, locale) {
   const fn = evaluate(contact.fn, row)
   const email = evaluate(contact.email?.[0]?.address, row)
   const tel = evaluate(contact.tel?.[0]?.uri, row)
@@ -68,7 +76,7 @@ function contactBlock(label, contact, row, id) {
       <span class="hf-field__value">${fn ?? '–'}</span>
       ${email ? html`<a class="fd-link" href="mailto:${email}">${email}</a>` : html``}
       ${tel ? html`<a class="fd-link" href="tel:${tel}">${tel}</a>` : html``}
-      ${bday ? html`<span class="hf-field__value">${bday}</span>` : html``}
+      ${bday ? html`<span class="hf-field__value">${formatTemporal(bday, 'cds.Date', { locale }) ?? bday}</span>` : html``}
     </div>`
 }
 
@@ -167,10 +175,10 @@ function tableBlock(facet, ctx) {
 
 /** The single label/value block of a dataPoint / contact / address facet. Its `id` is what the
  *  side-effects engine targets when one of the facet's source properties changes. */
-function valueBlock(facet, row, id) {
+function valueBlock(facet, row, id, locale) {
   const content = facet.content
-  if (content.kind === 'dataPoint') return dataPointBlock(facet.label, content.dataPoint, row, id)
-  if (content.kind === 'contact') return contactBlock(facet.label, content.contact, row, id)
+  if (content.kind === 'dataPoint') return dataPointBlock(facet.label, content.dataPoint, row, id, { field: content.field, locale })
+  if (content.kind === 'contact') return contactBlock(facet.label, content.contact, row, id, locale)
   const address = content.address || {}
   const text = ['street', 'code', 'locality'].map(k => evaluate(address[k], row)).filter(Boolean).join(', ')
   return html`<div class="fd-form-item hf-field" id="${id}">${fieldLabel(facet.label)}<span class="hf-field__value">${text || '–'}</span></div>`
@@ -185,12 +193,12 @@ function facetContent(facet, row, ctx) {
   switch (content.kind) {
     case 'form':
       return formLayout(content.fields.map(col => formField(col, row, {
-        facetId: facet.id, isDraft: ctx.isDraft, editMode: ctx.editMode, basePath: ctx.basePath, entitySetPath: ctx.entitySetPath, valueLists: ctx.valueLists
+        facetId: facet.id, isDraft: ctx.isDraft, editMode: ctx.editMode, basePath: ctx.basePath, entitySetPath: ctx.entitySetPath, valueLists: ctx.valueLists, locale: ctx.locale
       })).filter(f => f.value.trim()), facet.id)
     case 'dataPoint':
     case 'contact':
     case 'address':
-      return formLayout([valueBlock(facet, row, id)])
+      return formLayout([valueBlock(facet, row, id, ctx.locale)])
     case 'table':
       return tableBlock(facet, ctx)
     case 'chart':
@@ -343,7 +351,7 @@ function headerAvatar(header, row) {
 
 /** The title, or FE's "Unnamed Object" while it is empty (e.g. the user cleared it in a draft). */
 function titleOf(layout, row, ctx) {
-  const value = evaluate(layout.header?.title?.Value, row)
+  const value = headerValue(layout.header?.title?.Value, layout.header?.titleField, row, ctx.locale)
   if (value == null || String(value).trim() === '') {
     if (row.HasActiveEntity === false) return ctx.t(ctx.bundle, 'NewObject').replace('{0}', layout.header?.typeName ?? '') // a draft that was never saved
     return layout.header?.title?.Value ? ctx.t(ctx.bundle, 'UnnamedObject') : layout.header?.typeName ?? ''
@@ -351,9 +359,22 @@ function titleOf(layout, row, ctx) {
   return value
 }
 
-/** Heading + subtitle (`HeaderInfo.Title`/`Description`); own id so a side effect can refresh just the title. */
-function titleText(title, description) {
-  return html`<div id="${ids.opTitle()}" class="hf-op-title__text">
+/** The object's title as Fiori elements gives it to the launchpad (and the browser tab shows there):
+ *  "<title> (<description>) - <type name>", "New Object" for a new one without a title, "Unnamed Object" for a cleared one. */
+function pageTitle(layout, row, ctx) {
+  const header = layout.header || {}
+  const own = headerValue(header.title?.Value, header.titleField, row, ctx.locale)
+  const name = own != null && String(own).trim() !== ''
+    ? own
+    : ctx.t(ctx.bundle, row.HasActiveEntity === false || ctx.editMode === 'create' ? 'NewObjectTitle' : 'UnnamedObject')
+  const description = headerValue(header.description?.Value, header.descriptionField, row, ctx.locale)
+  return `${name}${description ? ` (${description})` : ''}${header.typeName ? ` - ${header.typeName}` : ''}`
+}
+
+/** Heading + subtitle (`HeaderInfo.Title`/`Description`); own id so a side effect can refresh just the title. It also carries what
+ *  the shell tells the launchpad about the page: the type name and `pageTitle`. */
+function titleText(title, description, { typeName, fullTitle } = {}) {
+  return html`<div id="${ids.opTitle()}" class="hf-op-title__text" data-hf-page-type="${typeName ?? ''}" data-hf-page-title="${fullTitle ?? ''}">
             <h1 class="hf-op-title__heading">${title}</h1>
             ${description ? html`<div class="hf-op-title__subtitle">${description}</div>` : html``}
           </div>`
@@ -375,7 +396,7 @@ function objectPageFragment(layout, row, ctx) {
   const title = editMode === 'create'
     ? ctx.t(ctx.bundle, 'NewObject').replace('{0}', layout.header?.typeName ?? '')
     : titleOf(layout, row, ctx)
-  const description = evaluate(layout.header?.description?.Value, row)
+  const description = headerValue(layout.header?.description?.Value, layout.header?.descriptionField, row, ctx.locale)
   const headerFacets = layout.headerFacets || []
   return html`
     ${ctx.successMessage ? raw(`<hx-partial hx-target="#${ids.toast()}" hx-swap="outerHTML">${toast(ctx.successMessage).value}</hx-partial>`) : html``}
@@ -384,7 +405,7 @@ function objectPageFragment(layout, row, ctx) {
         ${ctx.fcl ? html`` : breadcrumbs(ctx.trail, ctx.basePath)}
         <div class="hf-op-title">
           ${headerAvatar(layout.header, row)}
-          ${titleText(title, description)}
+          ${titleText(title, description, { typeName: layout.header?.typeName, fullTitle: pageTitle(layout, row, { ...ctx, editMode }) })}
           ${layout.edit?.mode === 'node' ? html`` : draftIndicator(row, { basePath: ctx.basePath, entitySetPath: ctx.entitySetPath, bundle: ctx.bundle, t: ctx.t, locale: ctx.locale, editMode })}
           <div class="hf-spacer"></div>
           ${headerActions(layout.headerActions || [], ctx.bundle, ctx.t, {
@@ -434,7 +455,7 @@ function sideEffectParts(layout, row, ctx, { properties = [], entities = [], all
   const header = layout.header || {}
   if ([header.title, header.description].some(expr => pathsOf(expr).some(p => props.has(p)))) {
     const title = titleOf(layout, row, ctx)
-    parts.push({ target: '#' + ids.opTitle(), html: titleText(title, evaluate(header.description?.Value, row)), swap: 'outerMorph' })
+    parts.push({ target: '#' + ids.opTitle(), html: titleText(title, headerValue(header.description?.Value, header.descriptionField, row, ctx.locale), { typeName: header.typeName, fullTitle: pageTitle(layout, row, fullCtx) }), swap: 'outerMorph' })
   }
   eachLeaf([...(layout.headerFacets || []), ...(layout.sections || [])], facet => {
     if (facet.hidden && evaluate(facet.hidden, row) === true) return
@@ -446,14 +467,14 @@ function sideEffectParts(layout, row, ctx, { properties = [], entities = [], all
         if (!field || !(props.has(field.path) || pathsOf(col).some(p => props.has(p)))) continue
         parts.push({
           target: '#' + ids.opField(facet.id, field.path), swap: 'outerMorph',
-          html: formField(col, row, { facetId: facet.id, isDraft, editMode, basePath: ctx.basePath, entitySetPath: ctx.entitySetPath, valueLists: ctx.valueLists })
+          html: formField(col, row, { facetId: facet.id, isDraft, editMode, basePath: ctx.basePath, entitySetPath: ctx.entitySetPath, valueLists: ctx.valueLists, locale: ctx.locale })
         })
       }
     } else if (content.kind === 'dataPoint' || content.kind === 'contact' || content.kind === 'address') {
       const expr = content.dataPoint || content.contact || content.address
-      if (pathsOf(expr).some(p => props.has(p))) {
+      if (pathsOf([expr, content.field?.timezone]).some(p => props.has(p))) {
         const id = ids.opField(facet.id, 'content')
-        parts.push({ target: '#' + id, html: valueBlock(facet, row, id), swap: 'outerMorph' })
+        parts.push({ target: '#' + id, html: valueBlock(facet, row, id, ctx.locale), swap: 'outerMorph' })
       }
     } else if (content.kind === 'table' && entities.includes(content.nav)) {
       parts.push({ target: '#' + ids.opSection(facet.id), html: facetBlock(facet, row, fullCtx, { asSection: true }), swap: 'outerMorph' })
@@ -534,8 +555,7 @@ function titleIfChanged(layout, row, ctx, properties) {
   const header = layout.header || {}
   const props = new Set(properties)
   if (![header.title, header.description].some(expr => pathsOf(expr).some(p => props.has(p)))) return null
-  const set = String(ctx.entitySetPath ?? '').match(/([^/()]+)(?:\([^/]*\))?$/)?.[1]
-  return `${titleOf(layout, row, ctx)}${set ? ` - ${set}` : ''}`
+  return pageTitle(layout, row, ctx)
 }
 
 /** The rows of a table section as the section itself renders them (display, or draft: inputs), for its `$table` partials. */
@@ -549,4 +569,4 @@ function sectionRowsHtml(facet, rows, keyNames, ctx) {
   return rowsHtml(miniLayout, rows, { basePath: ctx.basePath, entitySetPath, keyNames, bundle: ctx.bundle, t: ctx.t, selectable, edit, locale: ctx.locale })
 }
 
-module.exports = { sectionRowsHtml, sectionGrowing, objectPageFragment, breadcrumbs, facetBlock, facetContent, footerBar, sideEffectParts, visibilityParts, partsNeeds, titleIfChanged }
+module.exports = { headerValue, pageTitle, sectionRowsHtml, sectionGrowing, objectPageFragment, breadcrumbs, facetBlock, facetContent, footerBar, sideEffectParts, visibilityParts, partsNeeds, titleIfChanged }

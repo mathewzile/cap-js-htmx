@@ -38,6 +38,10 @@ function dateRange(text, now = Date.now()) {
   if (token === 'yesterday') return iso([today - DAY, today - DAY])
   if (token === 'tomorrow') return iso([today + DAY, today + DAY])
   if ((m = /^(this|last|next) (week|month|quarter|year)$/.exec(token))) return iso(unitRange(m[2], today, { this: 0, last: -1, next: 1 }[m[1]]))
+  if ((m = /^(first|last) day in this (week|month|quarter|year)$/.exec(token))) {
+    const day = unitRange(m[2], today)[m[1] === 'first' ? 0 : 1]
+    return iso([day, day])
+  }
   if ((m = /^(first|second|third|fourth) quarter$/.exec(token))) return iso([utc(year, ORDINALS.indexOf(m[1]) * 3), utc(year, ORDINALS.indexOf(m[1]) * 3 + 3) - DAY])
   if (token === 'year to date') return iso([utc(year, 0), today])
   if (token === 'date to year') return iso([today, utc(year + 1, 0) - DAY])
