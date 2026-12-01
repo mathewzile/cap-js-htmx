@@ -65,7 +65,7 @@
       },
       // follows a link of `getLinks` (its intent is a shell hash)
       async navigateTo(intent) { await ui5.Navigation.navigate({ target: { shellHash: intent } }) },
-      setTitle(title) { ui5.ShellUIService?.setTitle?.(title) }
+      setTitle(title, info) { ui5.ShellUIService?.setTitle?.(title, info) }
     }
   }
 })(window)

@@ -1104,10 +1104,13 @@
   // range (`f.<path>.ge` / `.le`); an operator (Today, This Week, Last 3 Months ...) goes to the field's operator input (`f.<path>`) as the
   // text the server understands (lib/data/date-operators.js).
   const DT = (key, fallback) => texts[key] ?? fallback
-  const DATE_GROUPS = () => [
-    [DT('DateSingleDates', 'Single Dates'), [['date', DT('DateDate', 'Date')], ['today', DT('DateToday', 'Today')], ['yesterday', DT('DateYesterday', 'Yesterday')], ['tomorrow', DT('DateTomorrow', 'Tomorrow')]]],
-    [DT('DateRanges', 'Date Ranges'), [['range', DT('DateFromTo', 'From / To')], ['from', DT('DateFrom', 'From')], ['to', DT('DateTo', 'To')], ['year to date', DT('DateYearToDate', 'Year to Date')], ['date to year', DT('DateDateToYear', 'Date to Year')],
-      ['lastx', DT('DateLastX', 'Last X Days / Weeks / Months / Quarters / Years')], ['nextx', DT('DateNextX', 'Next X Days / Weeks / Months / Quarters / Years')], ['todayxy', DT('DateTodayXY', 'Today -X / +Y Days')]]],
+  // `kind`: 'date' (a date range), 'single' (one day) or 'datetime' (a date-time range), each with FE's choices for it
+  const SINGLE_DATES = () => [['date', DT('DateDate', 'Date')], ['today', DT('DateToday', 'Today')], ['yesterday', DT('DateYesterday', 'Yesterday')], ['tomorrow', DT('DateTomorrow', 'Tomorrow')]]
+  const DAY_ENDS = () => ['Week', 'Month', 'Quarter', 'Year'].flatMap(unit => ['First', 'Last'].map(end => [`${end} day in this ${unit}`.toLowerCase(), DT(`Date${end}DayIn${unit}`, `${end} Day in This ${unit}`)]))
+  const DATE_GROUPS = (kind = 'date') => kind === 'single' ? [[DT('DateSingleDates', 'Single Dates'), [...SINGLE_DATES(), ...DAY_ENDS()]]] : [
+    [DT('DateSingleDates', 'Single Dates'), [...SINGLE_DATES(), ...(kind === 'datetime' ? [['datetime', DT('DateDateTime', 'Date and Time')]] : [])]],
+    [DT('DateRanges', 'Date Ranges'), [['range', DT('DateFromTo', 'From / To')], ...(kind === 'datetime' ? [['datetimerange', DT('DateFromToTime', 'From / To (Date and Time)')]] : []), ['from', DT('DateFrom', 'From')], ['to', DT('DateTo', 'To')], ['year to date', DT('DateYearToDate', 'Year to Date')], ['date to year', DT('DateDateToYear', 'Date to Year')],
+      ['lastx', kind === 'datetime' ? DT('DateTimeLastX', 'Last X Minutes / Hours / Days / Weeks / Months / Quarters / Years') : DT('DateLastX', 'Last X Days / Weeks / Months / Quarters / Years')], ['nextx', kind === 'datetime' ? DT('DateTimeNextX', 'Next X Minutes / Hours / Days / Weeks / Months / Quarters / Years') : DT('DateNextX', 'Next X Days / Weeks / Months / Quarters / Years')], ['todayxy', DT('DateTodayXY', 'Today -X / +Y Days')]]],
     [DT('DateWeeks', 'Weeks'), [['this week', DT('DateThisWeek', 'This Week')], ['last week', DT('DateLastWeek', 'Last Week')], ['next week', DT('DateNextWeek', 'Next Week')]]],
     [DT('DateMonths', 'Months'), [['month', DT('DateMonth', 'Month')], ['this month', DT('DateThisMonth', 'This Month')], ['last month', DT('DateLastMonth', 'Last Month')], ['next month', DT('DateNextMonth', 'Next Month')]]],
     [DT('DateQuarters', 'Quarters'), [['this quarter', DT('DateThisQuarter', 'This Quarter')], ['last quarter', DT('DateLastQuarter', 'Last Quarter')], ['next quarter', DT('DateNextQuarter', 'Next Quarter')],
@@ -1126,30 +1129,123 @@
     const ms = Date.parse(`${t} UTC`)
     return Number.isNaN(ms) ? null : isoOf(ms)
   }
-  const optionLabel = id => DATE_GROUPS().flatMap(([, options]) => options).find(([key]) => key === id)?.[1]
   const titleCase = text => text.replace(/\b\w/g, c => c.toUpperCase())
 
+  /** A month of days with the month and year to go to: `pick` ({from, to}) holds the chosen day, or the two ends of a range. */
+  function monthCalendar({ lang, pick, range = false, onPick }) {
+    const start = pick.from ? new Date(`${pick.from}T00:00:00Z`) : new Date()
+    let year = start.getUTCFullYear()
+    let month = start.getUTCMonth()
+    const info = new Intl.Locale(lang).weekInfo ?? new Intl.Locale(lang).getWeekInfo?.()
+    const firstDay = (info?.firstDay ?? 7) % 7
+    const body = el('div', { class: 'hf-datepop__cal' })
+    const isoWeek = ms => { const d = new Date(ms); const day = (d.getUTCDay() + 6) % 7; const thursday = ms + (3 - day) * 86400000; const y = new Date(thursday).getUTCFullYear(); return Math.floor((thursday - Date.UTC(y, 0, 1)) / 86400000 / 7) + 1 }
+    let mode = 'days'
+    const monthNames = Array.from({ length: 12 }, (_, i) => new Intl.DateTimeFormat(lang, { month: 'long', timeZone: 'UTC' }).format(Date.UTC(2000, i, 1)))
+    const drawChoice = () => { // the month or the year to go to
+      const head = el('div', { class: 'hf-datepop__month' }, el('button', { type: 'button', 'data-page': '-1', 'aria-label': DT('DatePrevious', 'Previous') }, el('i', { class: 'sap-icon--navigation-left-arrow', 'aria-hidden': 'true' })),
+        el('span', { class: 'hf-datepop__name', text: mode === 'months' ? String(year) : `${Math.floor(year / 20) * 20} – ${Math.floor(year / 20) * 20 + 19}` }),
+        el('button', { type: 'button', 'data-page': '1', 'aria-label': DT('DateNext', 'Next') }, el('i', { class: 'sap-icon--navigation-right-arrow', 'aria-hidden': 'true' })))
+      const base = Math.floor(year / 20) * 20
+      const cells = mode === 'months' ? monthNames.map((name, i) => [i, name, i === month]) : Array.from({ length: 20 }, (_, i) => [base + i, String(base + i), base + i === year])
+      const grid = el('div', { class: 'hf-datepop__choices' }, ...cells.map(([value, label, current]) => el('button', { type: 'button', 'data-value': String(value), class: current ? 'is-selected' : '', text: label })))
+      const onClick = e => {
+        const page = e.target.closest('[data-page]')?.dataset.page
+        if (page) { year += Number(page) * (mode === 'months' ? 1 : 20); return drawChoice() }
+        const value = e.target.closest('[data-value]')?.dataset.value
+        if (value == null) return
+        if (mode === 'months') month = Number(value); else year = Number(value)
+        mode = 'days'; draw()
+      }
+      head.addEventListener('click', onClick); grid.addEventListener('click', onClick)
+      body.replaceChildren(head, grid)
+    }
+    const draw = () => {
+      if (mode !== 'days') return drawChoice()
+      const head = el('div', { class: 'hf-datepop__month' },
+        el('button', { type: 'button', 'aria-label': DT('DatePrevious', 'Previous'), 'data-step': '-1' }, el('i', { class: 'sap-icon--navigation-left-arrow', 'aria-hidden': 'true' })),
+        el('button', { type: 'button', class: 'hf-datepop__name', 'data-mode': 'months', text: monthNames[month] }),
+        el('button', { type: 'button', class: 'hf-datepop__name', 'data-mode': 'years', text: String(year) }),
+        el('button', { type: 'button', 'aria-label': DT('DateNext', 'Next'), 'data-step': '1' }, el('i', { class: 'sap-icon--navigation-right-arrow', 'aria-hidden': 'true' })))
+      head.addEventListener('click', e => { const next = e.target.closest('[data-mode]')?.dataset.mode; if (next) { mode = next; return draw() } const step = e.target.closest('[data-step]')?.dataset.step; if (step) { const d = new Date(Date.UTC(year, month + Number(step), 1)); year = d.getUTCFullYear(); month = d.getUTCMonth(); draw() } })
+      const grid = el('table', { class: 'hf-datepop__grid', role: 'grid' })
+      const weekdays = Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(lang, { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1 + ((firstDay + i) % 7))))
+      grid.append(el('thead', {}, el('tr', {}, el('th', { text: '' }), ...weekdays.map(day => el('th', { text: day })))))
+      const tbody = el('tbody')
+      const first = Date.UTC(year, month, 1)
+      let cursor = first - ((new Date(first).getUTCDay() - firstDay + 7) % 7) * 86400000
+      const today = isoOf(Date.now())
+      for (let week = 0; week < 6; week++) {
+        const row = el('tr', {}, el('th', { class: 'hf-datepop__week', text: String(isoWeek(cursor + 3 * 86400000)) }))
+        for (let day = 0; day < 7; day++, cursor += 86400000) {
+          const iso = isoOf(cursor)
+          const inRange = pick.from && pick.to && iso > pick.from && iso < pick.to
+          const edge = iso === pick.from || iso === pick.to
+          row.append(el('td', {}, el('button', { type: 'button', 'data-day': iso, class: `hf-datepop__day${new Date(cursor).getUTCMonth() !== month ? ' is-other' : ''}${edge ? ' is-selected' : ''}${inRange ? ' is-between' : ''}${iso === today ? ' is-today' : ''}`, text: String(new Date(cursor).getUTCDate()) })))
+        }
+        tbody.append(row)
+      }
+      grid.append(tbody)
+      grid.addEventListener('click', e => {
+        const iso = e.target.closest('[data-day]')?.dataset.day
+        if (!iso) return
+        if (!range) { pick.from = iso; pick.to = null }
+        else if (!pick.from || pick.to) { pick.from = iso; pick.to = null }
+        else if (iso < pick.from) { pick.to = pick.from; pick.from = iso }
+        else pick.to = iso
+        draw()
+        onPick?.()
+      })
+      body.replaceChildren(head, grid)
+    }
+    draw()
+    return body
+  }
+
   function enhanceDatePicker(box) {
-    if (box.dataset.hfEnhanced || box.querySelector('[type=datetime-local]')) return
-    const ge = box.querySelector('input[name$=".ge"]')
-    const le = box.querySelector('input[name$=".le"]')
+    if (box.dataset.hfEnhanced) return
+    const kind = box.dataset.hfPicker === 'single' ? 'single' : box.querySelector('[type=datetime-local]') ? 'datetime' : 'date'
+    const single = kind === 'single'
+    const timed = kind === 'datetime'
+    const ge = box.querySelector(single ? 'input[type=date]' : 'input[name$=".ge"]')
+    const le = single ? ge : box.querySelector('input[name$=".le"]')
+    const options = () => DATE_GROUPS(kind).flatMap(([, list]) => list)
+    const optionLabel = id => options().find(([key]) => key === id)?.[1]
+    const fieldName = single ? ge.getAttribute('name') ?? operator.getAttribute('name') : null
+    // a date-time input holds a wall clock; picking a day means all of it
+    const dayOf = value => value.slice(0, 10)
+    const startOf = day => timed && day && day.length === 10 ? `${day}T00:00:00` : day
+    const endOf = day => timed && day && day.length === 10 ? `${day}T23:59:59` : day
+    const showValue = value => timed ? new Intl.DateTimeFormat(dateLang, { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${value}Z`)) : showDay(value)
     const operator = box.querySelector('[data-hf-date-operator]')
     if (!ge || !le || !operator) return
     box.dataset.hfEnhanced = '1'
     box.classList.add('hf-date-range--enhanced')
     const text = el('input', { type: 'text', class: 'hf-date-range__text', autocomplete: 'off', 'aria-label': ge.getAttribute('aria-label').replace(/ \(from\)$/, '') })
+    const shownRange = () => {
+      const from = ge.value
+      const to = le.value
+      const whole = !timed || ((!from || /T00:00(:00)?$/.test(from)) && (!to || /T23:59:59$/.test(to)))
+      const show = value => whole ? showDay(dayOf(value)) : showValue(value)
+      if (from && to) return show(from) === show(to) ? show(from) : `${show(from)} – ${show(to)}`
+      return from ? `${DT('DateFrom', 'From')} ${show(from)}` : to ? `${DT('DateTo', 'To')} ${show(to)}` : ''
+    }
     const icon = el('button', { type: 'button', class: 'hf-date-range__icon', 'aria-haspopup': 'dialog', 'aria-label': DT('DateOpenPicker', 'Open Picker') }, el('i', { class: 'sap-icon--appointment-2', 'aria-hidden': 'true' }))
     box.append(text, icon)
 
     const show = () => {
       text.value = operator.value
-        ? (optionLabel(operator.value.toLowerCase()) ?? titleCase(operator.value))
-        : ge.value && le.value ? (ge.value === le.value ? showDay(ge.value) : `${showDay(ge.value)} – ${showDay(le.value)}`)
-          : ge.value ? `${DT('DateFrom', 'From')} ${showDay(ge.value)}` : le.value ? `${DT('DateTo', 'To')} ${showDay(le.value)}` : ''
-      operator.disabled = !operator.value // an empty operator is not sent
+        ? (optionLabel(operator.value.toLowerCase()) ?? (/^(today|this|last|next|month) /i.test(operator.value) ? titleCase(operator.value) : operator.value))
+        : single ? (ge.value ? showDay(ge.value) : '') : shownRange()
+      if (!single) operator.disabled = !operator.value // an empty operator is not sent
+      else { // the day and the operator share the field's name: only the one in use has it
+        const [used, other] = operator.value ? [operator, ge] : [ge, operator]
+        used.setAttribute('name', fieldName)
+        other.removeAttribute('name')
+      }
     }
     const commit = ({ op = '', from = '', to = '' }) => {
-      operator.value = op; ge.value = from; le.value = to
+      operator.value = op; ge.value = startOf(from); if (!single) le.value = endOf(to)
       show()
       ge.dispatchEvent(new Event('change', { bubbles: true }))
     }
@@ -1157,10 +1253,12 @@
     text.addEventListener('change', () => {
       const typed = text.value.trim()
       if (!typed) return commit({})
-      const known = DATE_GROUPS().flatMap(([, options]) => options).find(([id, label]) => !CALENDAR_OPTIONS.has(id) && !PANEL_OPTIONS.has(id) && [id, label.toLowerCase()].includes(typed.toLowerCase()))
+      const known = options().find(([id, label]) => !CALENDAR_OPTIONS.has(id) && !PANEL_OPTIONS.has(id) && [id, label.toLowerCase()].includes(typed.toLowerCase()))
       if (known) return commit({ op: known[0] })
       const parts = typed.split(/\s[–-]\s|\.\.\./)
       const days = parts.map(parseDay)
+      // a date-time, and anything for one day, is read by the server, as the user's locale writes it
+      if (timed || single) return commit({ op: typed })
       if (days.length === 2 && days.every(Boolean)) return commit({ from: days[0], to: days[1] })
       if (days.length === 1 && days[0]) return commit({ from: days[0], to: days[0] })
       show()
@@ -1196,16 +1294,17 @@
       cancel.addEventListener('click', close)
       return el('div', { class: 'hf-datepop__foot' }, hint ? el('div', { class: 'hf-datepop__hint', text: hint }) : null, el('div', { class: 'hf-datepop__buttons' }, apply, cancel))
     }
-    const panel = (...nodes) => pop.replaceChildren(...nodes)
+    const panel = (...nodes) => { pop.classList.remove('hf-datepop--wide'); pop.replaceChildren(...nodes) }
 
     function list() {
       const ul = el('ul', { class: 'hf-datepop__list', role: 'listbox' })
-      for (const [group, options] of DATE_GROUPS()) {
+      for (const [group, choices] of DATE_GROUPS(kind)) {
         ul.append(el('li', { class: 'hf-datepop__group', text: group }))
-        for (const [id, label] of options) {
+        for (const [id, label] of choices) {
           const item = el('li', { class: 'hf-datepop__item', role: 'option', tabindex: '0', 'data-id': id }, el('span', { text: label }))
-          if (CALENDAR_OPTIONS.has(id)) item.append(el('i', { class: 'sap-icon--appointment-2', 'aria-hidden': 'true' }))
-          const choose = () => CALENDAR_OPTIONS.has(id) ? calendar(id, label) : PANEL_OPTIONS.has(id) ? parameters(id, label) : (commit({ op: id }), close())
+          const withTime = id === 'datetime' || id === 'datetimerange'
+          if (CALENDAR_OPTIONS.has(id) || withTime) item.append(el('i', { class: withTime ? 'sap-icon--date-time' : 'sap-icon--appointment-2', 'aria-hidden': 'true' }))
+          const choose = () => withTime ? moments(id, label) : CALENDAR_OPTIONS.has(id) ? calendar(id, label) : PANEL_OPTIONS.has(id) ? parameters(id, label) : (commit({ op: id }), close())
           item.addEventListener('click', choose)
           item.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose() } })
           ul.append(item)
@@ -1227,7 +1326,8 @@
         unit.value = String(new Date().getMonth() + 1).padStart(2, '0')
         body.append(unit)
       } else {
-        unit = el('select', { class: 'fd-select', 'aria-label': DT('DateUnit', 'Unit') }, ...[['day', 'Days'], ['week', 'Weeks'], ['month', 'Months'], ['quarter', 'Quarters'], ['year', 'Years']].map(([value, key]) => el('option', { value, text: DT(`Date${key}`, key) })))
+        unit = el('select', { class: 'fd-select', 'aria-label': DT('DateUnit', 'Unit') }, ...[...(timed ? [['minute', 'Minutes'], ['hour', 'Hours']] : []), ['day', 'Days'], ['week', 'Weeks'], ['month', 'Months'], ['quarter', 'Quarters'], ['year', 'Years']].map(([value, key]) => el('option', { value, text: DT(`Date${key}`, key) })))
+        if (timed) unit.value = 'day'
         body.append(numbers[0], unit)
       }
       panel(header(title, true), body, footer('', () => {
@@ -1238,87 +1338,210 @@
       }, true))
     }
 
+    /** One moment, or the two ends of a range: a calendar and a clock for each. */
+    function moments(id, title) {
+      const now = isoOfLocal(new Date()).slice(0, 19)
+      const part = (value, label) => {
+        const [day, time] = (value || now).split('T')
+        const pick = { from: day, to: null }
+        const clock = clockPanel(dateLang, (time || '00:00:00').padEnd(8, ':00'))
+        const node = el('div', { class: 'hf-datepop__moment' }, label ? el('div', { class: 'hf-datepop__label', text: label }) : null, monthCalendar({ lang: dateLang, pick }), clock.body)
+        return { node, get: () => `${pick.from}T${clock.get()}` }
+      }
+      const parts = id === 'datetime' ? [part(ge.value)] : [part(ge.value, DT('DateFrom', 'From')), part(le.value, DT('DateTo', 'To'))]
+      panel(header(title, true), el('div', { class: 'hf-datepop__panels' }, ...parts.map(p => p.node)), footer('', () => {
+        const [from, to = from] = parts.map(p => p.get()).sort()
+        commit({ from, to })
+      }, true))
+      if (parts.length > 1) pop.classList.add('hf-datepop--wide')
+    }
+
     function calendar(id, title) {
-      const selected = id === 'range' ? [ge.value || null, le.value || null] : [id === 'to' ? le.value || null : ge.value || null, null]
-      const start = selected[0] ? new Date(`${selected[0]}T00:00:00Z`) : new Date()
-      let year = start.getUTCFullYear()
-      let month = start.getUTCMonth()
-      const [from0] = selected
-      const pick = { from: from0, to: id === 'range' ? selected[1] : null }
-      const info = new Intl.Locale(dateLang).weekInfo ?? new Intl.Locale(dateLang).getWeekInfo?.()
-      const firstDay = (info?.firstDay ?? 7) % 7
-      const body = el('div', { class: 'hf-datepop__cal' })
-      const complete = () => id === 'range' ? !!(pick.from && pick.to) : !!pick.from
-      const isoWeek = ms => { const d = new Date(ms); const day = (d.getUTCDay() + 6) % 7; const thursday = ms + (3 - day) * 86400000; const y = new Date(thursday).getUTCFullYear(); return Math.floor((thursday - Date.UTC(y, 0, 1)) / 86400000 / 7) + 1 }
-      let mode = 'days'
-      const monthNames = Array.from({ length: 12 }, (_, i) => new Intl.DateTimeFormat(dateLang, { month: 'long', timeZone: 'UTC' }).format(Date.UTC(2000, i, 1)))
-      const drawChoice = () => { // the month or the year to go to
-        const head = el('div', { class: 'hf-datepop__month' }, el('button', { type: 'button', 'data-page': '-1', 'aria-label': DT('DatePrevious', 'Previous') }, el('i', { class: 'sap-icon--navigation-left-arrow', 'aria-hidden': 'true' })),
-          el('span', { class: 'hf-datepop__name', text: mode === 'months' ? String(year) : `${Math.floor(year / 20) * 20} – ${Math.floor(year / 20) * 20 + 19}` }),
-          el('button', { type: 'button', 'data-page': '1', 'aria-label': DT('DateNext', 'Next') }, el('i', { class: 'sap-icon--navigation-right-arrow', 'aria-hidden': 'true' })))
-        const base = Math.floor(year / 20) * 20
-        const cells = mode === 'months' ? monthNames.map((name, i) => [i, name, i === month]) : Array.from({ length: 20 }, (_, i) => [base + i, String(base + i), base + i === year])
-        const grid = el('div', { class: 'hf-datepop__choices' }, ...cells.map(([value, label, current]) => el('button', { type: 'button', 'data-value': String(value), class: current ? 'is-selected' : '', text: label })))
-        const onClick = e => {
-          const page = e.target.closest('[data-page]')?.dataset.page
-          if (page) { year += Number(page) * (mode === 'months' ? 1 : 20); return drawChoice() }
-          const value = e.target.closest('[data-value]')?.dataset.value
-          if (value == null) return
-          if (mode === 'months') month = Number(value); else year = Number(value)
-          mode = 'days'; draw()
-        }
-        head.addEventListener('click', onClick); grid.addEventListener('click', onClick)
-        body.replaceChildren(head, grid)
-      }
-      const draw = () => {
-        if (mode !== 'days') return drawChoice()
-        const head = el('div', { class: 'hf-datepop__month' },
-          el('button', { type: 'button', 'aria-label': DT('DatePrevious', 'Previous'), 'data-step': '-1' }, el('i', { class: 'sap-icon--navigation-left-arrow', 'aria-hidden': 'true' })),
-          el('button', { type: 'button', class: 'hf-datepop__name', 'data-mode': 'months', text: monthNames[month] }),
-          el('button', { type: 'button', class: 'hf-datepop__name', 'data-mode': 'years', text: String(year) }),
-          el('button', { type: 'button', 'aria-label': DT('DateNext', 'Next'), 'data-step': '1' }, el('i', { class: 'sap-icon--navigation-right-arrow', 'aria-hidden': 'true' })))
-        head.addEventListener('click', e => { const next = e.target.closest('[data-mode]')?.dataset.mode; if (next) { mode = next; return draw() } const step = e.target.closest('[data-step]')?.dataset.step; if (step) { const d = new Date(Date.UTC(year, month + Number(step), 1)); year = d.getUTCFullYear(); month = d.getUTCMonth(); draw() } })
-        const grid = el('table', { class: 'hf-datepop__grid', role: 'grid' })
-        const weekdays = Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(dateLang, { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1 + ((firstDay + i) % 7))))
-        grid.append(el('thead', {}, el('tr', {}, el('th', { text: '' }), ...weekdays.map(day => el('th', { text: day })))))
-        const tbody = el('tbody')
-        const first = Date.UTC(year, month, 1)
-        let cursor = first - ((new Date(first).getUTCDay() - firstDay + 7) % 7) * 86400000
-        const today = isoOf(Date.now())
-        for (let week = 0; week < 6; week++) {
-          const row = el('tr', {}, el('th', { class: 'hf-datepop__week', text: String(isoWeek(cursor + 3 * 86400000)) }))
-          for (let day = 0; day < 7; day++, cursor += 86400000) {
-            const iso = isoOf(cursor)
-            const inRange = pick.from && pick.to && iso > pick.from && iso < pick.to
-            const edge = iso === pick.from || iso === pick.to
-            row.append(el('td', {}, el('button', { type: 'button', 'data-day': iso, class: `hf-datepop__day${new Date(cursor).getUTCMonth() !== month ? ' is-other' : ''}${edge ? ' is-selected' : ''}${inRange ? ' is-between' : ''}${iso === today ? ' is-today' : ''}`, text: String(new Date(cursor).getUTCDate()) })))
-          }
-          tbody.append(row)
-        }
-        grid.append(tbody)
-        grid.addEventListener('click', e => {
-          const iso = e.target.closest('[data-day]')?.dataset.day
-          if (!iso) return
-          if (id !== 'range') { pick.from = iso; pick.to = null }
-          else if (!pick.from || pick.to) { pick.from = iso; pick.to = null }
-          else if (iso < pick.from) { pick.to = pick.from; pick.from = iso }
-          else pick.to = iso
-          draw()
-        })
-        body.replaceChildren(head, grid)
-        const apply = pop.querySelector('.hf-datepop__foot .fd-button--emphasized')
-        if (apply) apply.disabled = !complete()
-      }
-      panel(header(title, true), body, footer(id === 'range' ? DT('DateChooseDates', 'Choose Dates') : '', () => {
-        if (id === 'range') commit({ from: pick.from, to: pick.to })
+      const range = id === 'range'
+      const pick = { from: dayOf((id === 'to' ? le.value : ge.value) || '') || null, to: range ? dayOf(le.value || '') || null : null }
+      const complete = () => range ? !!(pick.from && pick.to) : !!pick.from
+      const body = monthCalendar({ lang: dateLang, pick, range, onPick: () => { const apply = pop.querySelector('.hf-datepop__foot .fd-button--emphasized'); if (apply) apply.disabled = !complete() } })
+      panel(header(title, true), body, footer(range ? DT('DateChooseDates', 'Choose Dates') : '', () => {
+        if (range) commit({ from: pick.from, to: pick.to })
         else if (id === 'date') commit({ from: pick.from, to: pick.from })
         else if (id === 'from') commit({ from: pick.from })
         else commit({ to: pick.from })
       }, complete()))
-      draw()
     }
   }
-  const enhanceDatePickers = () => document.querySelectorAll('.hf-date-range[data-hf-picker=range]').forEach(enhanceDatePicker)
+  const enhanceDatePickers = () => document.querySelectorAll('.hf-date-range[data-hf-picker]').forEach(enhanceDatePicker)
+
+  // ---- the pickers of date, time and date-time inputs (lib/render/temporal-input.js) ----
+  // As in Fiori elements: a calendar that takes the day on click; a clock (hours, then minutes, then seconds) with OK / Cancel; and
+  // both side by side for a date-time. The picked value is written into the input in the form the server reads and shows it.
+  const isoOfLocal = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString()
+  const pad2 = n => String(n).padStart(2, '0')
+
+  function clockPanel(lang, time, onChange) {
+    const value = time.split(':').map(Number)
+    const periodOf = hour => new Intl.DateTimeFormat(lang, { timeStyle: 'medium', timeZone: 'UTC' }).formatToParts(Date.UTC(2000, 0, 1, hour)).find(p => p.type === 'dayPeriod')?.value
+    const half = periodOf(1) ? [periodOf(1), periodOf(13)] : null // a 12 hour clock
+    const names = [DT('TimeHours', 'Hours'), DT('TimeMinutes', 'Minutes'), DT('TimeSeconds', 'Seconds')]
+    const body = el('div', { class: 'hf-clock' })
+    let unit = 0
+    const shown = i => i === 0 && half ? String(value[0] % 12 || 12) : pad2(value[i])
+    const set = (i, v) => { value[i] = v; draw(); onChange?.() }
+    const draw = () => {
+      const focused = body.contains(document.activeElement) ? document.activeElement.dataset.unit : null
+      const top = el('div', { class: 'hf-clock__top' })
+      for (let i = 0; i < 3; i++) {
+        const segment = el('button', { type: 'button', class: `hf-clock__segment${unit === i ? ' is-selected' : ''}`, 'data-unit': String(i), 'aria-label': `${names[i]} ${shown(i)}`, text: shown(i) })
+        segment.addEventListener('click', () => { unit = i; draw() })
+        segment.addEventListener('keydown', e => {
+          const step = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0
+          if (!step) return
+          e.preventDefault()
+          const size = i === 0 ? 24 : 60
+          unit = i
+          set(i, (value[i] + step + size) % size)
+        })
+        if (i) top.append(el('span', { text: ':' }))
+        top.append(segment)
+      }
+      if (half) {
+        const switcher = el('span', { class: 'hf-clock__half' })
+        half.forEach((label, i) => {
+          const button = el('button', { type: 'button', class: (value[0] >= 12) === (i === 1) ? 'is-selected' : '', 'data-half': String(i), 'aria-pressed': String((value[0] >= 12) === (i === 1)), text: label })
+          button.addEventListener('click', () => set(0, value[0] % 12 + i * 12))
+          switcher.append(button)
+        })
+        top.append(switcher)
+      }
+      const dial = el('div', { class: 'hf-clock__dial' }, el('span', { class: 'hf-clock__name', text: names[unit] }))
+      const mark = (step, steps, text, radius, selected) => {
+        const angle = step / steps * 2 * Math.PI
+        const label = el('span', { class: `hf-clock__mark${selected ? ' is-selected' : ''}`, text })
+        label.style.left = `${50 + radius * Math.sin(angle)}%`
+        label.style.top = `${50 - radius * Math.cos(angle)}%`
+        dial.append(label)
+      }
+      if (unit === 0) {
+        for (let step = 1; step <= 12; step++) {
+          mark(step % 12, 12, String(step), 42, half ? value[0] % 12 === step % 12 : value[0] === step)
+          if (!half) mark(step % 12, 12, step === 12 ? '00' : String(step + 12), 29, value[0] === (step === 12 ? 0 : step + 12))
+        }
+      } else {
+        for (let step = 0; step < 60; step += 5) mark(step, 60, pad2(step), 42, value[unit] === step)
+        if (value[unit] % 5) mark(value[unit], 60, pad2(value[unit]), 42, true)
+      }
+      // a click anywhere on the dial takes the value in that direction, then the next unit
+      dial.addEventListener('click', e => {
+        const box = dial.getBoundingClientRect()
+        const x = e.clientX - box.left - box.width / 2
+        const y = e.clientY - box.top - box.height / 2
+        const turn = (Math.atan2(x, -y) / (2 * Math.PI) + 1) % 1
+        const current = unit
+        if (current === 0) {
+          const step = Math.round(turn * 12) % 12
+          const inner = !half && Math.hypot(x, y) < box.width * 0.355
+          unit = 1
+          set(0, half ? step + (value[0] >= 12 ? 12 : 0) : inner ? (step ? step + 12 : 0) : step || 12)
+        } else {
+          unit = Math.min(current + 1, 2)
+          set(current, Math.round(turn * 60) % 60)
+        }
+      })
+      body.replaceChildren(top, dial)
+      if (focused != null) body.querySelector(`[data-unit="${focused}"]`)?.focus()
+    }
+    draw()
+    return { body, get: () => value.map(pad2).join(':') }
+  }
+
+  let fieldPicker = null
+  const closeFieldPicker = focus => {
+    if (!fieldPicker) return
+    const { pop, box, off } = fieldPicker
+    fieldPicker = null
+    off.abort()
+    pop.remove()
+    if (focus) box.querySelector('input')?.focus()
+  }
+  function openFieldPicker(box) {
+    if (fieldPicker?.box === box) return closeFieldPicker()
+    closeFieldPicker()
+    const input = box.querySelector('input')
+    if (!input || input.disabled || input.readOnly) return
+    const kind = box.dataset.hfTemporal
+    const lang = box.dataset.hfLocale
+    const held = box.dataset.hfValue
+    const [day, time] = kind === 'date' ? [held, ''] : kind === 'time' ? ['', held] : held.split('T')
+    const pick = { from: day || null, to: null }
+    const pop = el('div', { class: `hf-datepop hf-datepop--field hf-datepop--${kind}`, role: 'dialog', 'aria-label': input.closest('.hf-field')?.querySelector('.hf-field__label-text')?.textContent ?? input.getAttribute('aria-label') })
+    const off = new AbortController()
+    fieldPicker = { pop, box, off }
+    const write = (wall, options) => {
+      const instant = new Date(`${wall.includes('T') ? wall : wall.includes('-') ? `${wall}T00:00:00` : `2000-01-01T${wall}`}Z`)
+      input.value = new Intl.DateTimeFormat(lang, { ...options, timeZone: 'UTC' }).format(instant)
+      box.dataset.hfValue = wall
+      closeFieldPicker(true)
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    if (kind === 'date') {
+      pop.append(monthCalendar({ lang, pick, onPick: () => write(pick.from, { dateStyle: 'medium' }) }))
+    } else {
+      const now = isoOfLocal(new Date())
+      const clock = clockPanel(lang, time || now.slice(11, 19))
+      const panels = el('div', { class: 'hf-datepop__panels' })
+      if (kind === 'datetime') {
+        pick.from ??= now.slice(0, 10)
+        panels.append(monthCalendar({ lang, pick }))
+      }
+      panels.append(clock.body)
+      const ok = el('button', { type: 'button', class: 'fd-button fd-button--emphasized', text: T('OK') })
+      const cancel = el('button', { type: 'button', class: 'fd-button fd-button--transparent', text: T('Cancel') })
+      ok.addEventListener('click', () => kind === 'time' ? write(clock.get(), { timeStyle: 'medium' }) : write(`${pick.from}T${clock.get()}`, { dateStyle: 'medium', timeStyle: 'medium' }))
+      cancel.addEventListener('click', () => closeFieldPicker(true))
+      pop.append(panels, el('div', { class: 'hf-datepop__buttons' }, ok, cancel))
+    }
+    ;(box.closest('.htmx-fiori') ?? document.body).append(pop)
+
+    // below the input, above it when there is no room; it follows the input when the page scrolls
+    const place = () => {
+      if (!box.isConnected) return closeFieldPicker()
+      const at = box.getBoundingClientRect()
+      const size = pop.getBoundingClientRect()
+      const left = Math.max(4, Math.min(at.left, window.innerWidth - size.width - 4))
+      const below = at.bottom + 2
+      const top = below + size.height <= window.innerHeight || at.top - size.height - 2 < 0 ? Math.max(4, Math.min(below, window.innerHeight - size.height - 4)) : at.top - size.height - 2
+      pop.style.left = '0px'; pop.style.top = '0px'
+      const origin = pop.getBoundingClientRect() // not the window's corner inside a transformed container
+      pop.style.left = `${left - origin.left}px`; pop.style.top = `${top - origin.top}px`
+    }
+    place()
+    const signal = off.signal
+    document.addEventListener('mousedown', e => { if (!pop.contains(e.target) && !box.contains(e.target)) closeFieldPicker() }, { capture: true, signal })
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeFieldPicker(true) } }, { capture: true, signal })
+    document.addEventListener('scroll', place, { capture: true, passive: true, signal })
+    window.addEventListener('resize', place, { signal })
+    document.addEventListener('htmx:after:swap', () => { if (!box.isConnected) closeFieldPicker() }, { signal })
+    pop.querySelector('.hf-datepop__day.is-selected, .hf-datepop__day.is-today, .hf-clock__segment')?.focus()
+  }
+  document.addEventListener('click', e => {
+    const button = e.target.closest?.('[data-hf-picker-open]')
+    if (!button) return
+    e.preventDefault()
+    e.stopPropagation() // in a table cell the click does not open the row
+    openFieldPicker(button.closest('[data-hf-temporal]'))
+  }, true)
+  document.addEventListener('keydown', e => {
+    const box = e.target.closest?.('[data-hf-temporal]')
+    if (box && (e.key === 'F4' || (e.altKey && e.key === 'ArrowDown'))) { e.preventDefault(); openFieldPicker(box) }
+  })
+  // the server read what was typed: the input shows the stored value the way it writes it
+  document.addEventListener('hf:input', e => {
+    const { source, typed, text, wall } = e.detail?.value ?? e.detail ?? {}
+    const found = document.getElementById(`${source}--input`) ?? document.getElementById(source)
+    if (!found?.matches('input') || found.value !== typed) return // something newer is being typed
+    found.value = text
+    const box = found.closest('[data-hf-temporal]')
+    if (box) box.dataset.hfValue = wall
+  })
 
   // ---- column widths ----
   // Fiori elements gives every column the width `sap.m.table.Util.calcColumnWidth` works out from the property type and the

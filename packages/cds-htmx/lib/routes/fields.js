@@ -3,6 +3,8 @@ const { tableFacets } = require('../data/page')
 const fieldsLib = require('../model/fields')
 const { isMandatory, isReadOnly } = require('../render/field')
 const { coerce, InputError } = require('../data/form')
+const temporal = require('../data/temporal')
+const { evaluate } = require('../annotations/expressions')
 const { partial } = require('../render/html')
 const cache = require('../model/cache')
 const i18n = require('../i18n')
@@ -21,6 +23,31 @@ const queryLib = require('../data/query')
 /** Field-level routes of a draft: PATCH of a field or a cell, rows of a section, value help.
  *  Mixed into `HtmxAdapter` (`Object.assign(HtmxAdapter.prototype, ...)`), so `this` is the adapter. */
 module.exports = {
+  /** The message of an input that does not hold a value of its type, with an example (Fiori elements' texts). */
+  inputMessage(req, type, field) {
+    const key = field.isTimezone ? 'InvalidTimeZone' : type === 'cds.Date' ? 'InvalidDate' : type === 'cds.Time' ? 'InvalidTime' : 'InvalidDateTime'
+    return this.text(req, key).replace('{0}', () => temporal.sampleValue(field.isTimezone ? 'timezone' : type, cds.context.locale))
+  },
+
+  /** What was typed into a field -> `{ value }` to store. Dates, times and time zones are read as the user writes them: `input`
+   *  then tells the page how the stored value is written (and `error` why it can't be read). Other values are taken as they are. */
+  async readInput(req, tx, entityType, keys, field, raw) {
+    if (!field || !(temporal.isTemporal(field.type) || field.isTimezone) || typeof raw !== 'string') return { value: raw }
+    const locale = cds.context.locale
+    // the zone the date-time is in, when the object names one (`Common.Timezone`)
+    const columns = pathsOf(field.timezone).map(cqlPath)
+    const row = columns.length ? await tx.run(SELECT.one.from(entityType).columns(columns).where(keys)) : {}
+    const zone = evaluate(field.timezone, row ?? {})
+    let value = null
+    if (raw.trim() !== '') {
+      value = field.isTimezone ? temporal.parseTimeZone(raw, locale) : temporal.parseTemporal(raw, field.type, { locale, zone })
+      if (value == null) return { error: this.inputMessage(req, field.type, field) }
+    }
+    const shown = field.isTimezone ? { text: value ? temporal.zoneName(value, locale) : '', wall: '' } : temporal.inputValue(value, field.type, { locale, zone })
+    const source = String(req.headers['x-hf-source'] ?? '')
+    return { value, input: /^[\w-]+$/.test(source) ? { source, typed: raw, text: shown.text, wall: shown.wall } : null }
+  },
+
   /** `PATCH /…(keys)/$field/:path` (§routes): patches one draft field. The response carries the other
    *  places showing the same property (header title, other facets) as `<hx-partial>`s, so the page reflects
    *  the draft immediately; annotated `Common.SideEffects` follow over SSE after the response. */
@@ -31,9 +58,11 @@ module.exports = {
     if (this.editOf(req, entity.name).mode !== 'draft') return this.reject(req, res, 405, 'NotAllowed')
     const keys = keysLib.parseKeys(raw)
     const path = req.params.path
-    const value = req.body?.[path]
     // A key typed into a value-help field has to exist in its value list (the draft is not changed otherwise)
     const field = fieldsLib.buildField(cache.storeFor(cds.model, this.service.name, this.odataServicePath(), this.appOpts(req)), entity.name, path)
+    const typed = await this.readInput(req, tx, entity.name, keys, field, req.body?.[path])
+    if (typed.error) return this.validationFailed(req, res, entity.name, [{ path, text: typed.error, severity: 'error', typed: req.body[path] }], { status: 422, contextPath: `/${set}` })
+    const { value, input } = typed
     if (field?.valueList && !field.fixedValues && !(await valueListLib.keyExists(tx, field.valueList, value))) {
       return this.validationFailed(req, res, entity.name, [{ path, text: this.text(req, 'InvalidValue'), severity: 'error' }], { status: 422, contextPath: `/${set}` })
     }
@@ -50,7 +79,7 @@ module.exports = {
       .catch(err => { cds.log('htmx').error('binding refresh for', path, 'failed:', err.message); return { parts: [], layout: null, row: null, title: null } })
     // The value is valid again (clear its message) unless it is a mandatory field the user emptied
     const missing = layout ? draftMessages.missingMandatory(layout, row, [path], this.text(req, 'MissingValue')) : []
-    this.trigger(res, draftMessages.triggerHeader({ clear: [path], set: draftMessages.labelled(missing, layout ?? {}), title }))
+    this.trigger(res, draftMessages.triggerHeader({ clear: [path], set: draftMessages.labelled(missing, layout ?? {}), title, input }))
     const status = partial(`#${ids.opDraftStatus()}`, 'innerHTML', this.text(req, 'DraftSavedStatus'))
     // clears a stale validation strip as well
     const markup = [this.messagesPartial([]), status, ...(parts.length ? [engine.partialsMarkup(parts)] : [])].join('\n')
@@ -129,8 +158,16 @@ module.exports = {
     if (this.editOf(req, n.root.entityType).mode !== 'draft') return this.reject(req, res, 405, 'NotAllowed')
     if (this.editOf(req, n.entityType).updatable === false || (n.segments.length === 2 && this.sectionCaps(req, n.root.entityType, n.root.set, n.nav).updatable === false)) return this.reject(req, res, 405, 'NotAllowed')
     const key = `${n.rowKey}.${n.property}`
+    const field = fieldsLib.buildField(cache.storeFor(cds.model, this.service.name, this.odataServicePath(), this.appOpts(req)), n.entityType, n.property)
+    const typed = await this.readInput(req, tx, n.entityType, n.keys, field, req.body?.[n.property])
+    const { input } = typed
+    if (typed.error) {
+      // a field of the child's own page is known by its property, a cell by its row too
+      const own = ids.unprefixed(String(req.headers['x-hf-source'] ?? '')).startsWith('op-field--')
+      return this.validationFailed(req, res, n.root.entityType, [{ path: own ? n.property : key, text: typed.error, severity: 'error', label: field.label, typed: req.body[n.property] }], { status: 422, contextPath: `/${n.root.set}` })
+    }
     try {
-      await draftLib.patch(tx, n.entityType, n.keys, { [n.property]: req.body?.[n.property] })
+      await draftLib.patch(tx, n.entityType, n.keys, { [n.property]: typed.value })
     } catch (err) {
       if (!this.constructor.isUserError(err)) throw err
       return this.validationFailed(req, res, n.root.entityType, [{ ...draftMessages.fromError(err)[0], path: key }], { status: 422, contextPath: `/${n.root.set}` })
@@ -160,7 +197,7 @@ module.exports = {
       const row = cellColumns.length && await tx.run(SELECT.one.from(n.entityType).columns(cellColumns).where(entityDef(cds.model, n.entityType)?.elements?.IsActiveEntity ? { ...plain, IsActiveEntity: false } : plain))
       const missing = column && row && isMandatory(column.field, row) && draftMessages.isEmpty(row[column.field.cqlPath])
         ? [{ path: key, text: this.text(req, 'MissingValue'), severity: 'error', label: column.field.label }] : []
-      this.trigger(res, draftMessages.triggerHeader({ clear: [key], set: missing }))
+      this.trigger(res, draftMessages.triggerHeader({ clear: [key], set: missing, input }))
       res.status(200).type('html').send([this.messagesPartial([]), status].join('\n'))
     }
     // Annotated side effects of the root (e.g. Chapters -> totalPages) are pushed over SSE after the response
@@ -246,7 +283,14 @@ module.exports = {
         picked.forEach((field, i) => {
           if (!field || cells[i] == null) return
           const element = resolveElement(cds.model, n.entityType, field.cqlPath)
-          values[field.cqlPath] = coerce(element, String(cells[i]).trim(), field.label || field.path, field.path)
+          const text = String(cells[i]).trim()
+          if (text && (temporal.isTemporal(element.type) || field.isTimezone)) {
+            // as typed into the field, or the OData form
+            const zone = evaluate(field.timezone, values)
+            const parsed = field.isTimezone ? temporal.parseTimeZone(text, cds.context.locale) : temporal.parseTemporal(text, element.type, { locale: cds.context.locale, zone })
+            if (parsed == null && !/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(text)) throw new InputError(`${field.label || field.path}: ${this.inputMessage(req, element.type, field)}`, field.path)
+            values[field.cqlPath] = parsed ?? text
+          } else values[field.cqlPath] = coerce(element, text, field.label || field.path, field.path)
         })
         return values
       })
@@ -280,7 +324,8 @@ module.exports = {
     const labelOf = label => i18n.resolveText(label, bundle) // labels are still {i18n>Key} placeholders here
     const columns = props.map(prop => {
       const label = labelOf(fieldsLib.buildField(store, collectionType, prop)?.label ?? prop)
-      return { prop, label, spec: require('../render/column-width').widthSpec({ kind: 'UI.DataField', label, field: { path: prop } }, collectionType) }
+      const type = resolveElement(cds.model, collectionType, prop)?.type
+      return { prop, label, type, spec: require('../render/column-width').widthSpec({ kind: 'UI.DataField', label, field: { path: prop } }, collectionType) }
     })
     const multi = /^f\./.test(target) // a filter field takes several values
     const suggest = req.query.mode === 'suggest'

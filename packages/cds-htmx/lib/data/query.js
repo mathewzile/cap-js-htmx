@@ -208,7 +208,7 @@ function collectFacetColumns(facet, cols) {
       for (const p of pathsOf(col)) cols.add(cqlPath(p))
     }
   } else if (content.kind === 'dataPoint') {
-    for (const p of pathsOf(content.dataPoint)) cols.add(cqlPath(p))
+    for (const p of pathsOf([content.dataPoint, content.field?.timezone])) cols.add(cqlPath(p))
   } else if (content.kind === 'contact') {
     for (const p of pathsOf(content.contact)) cols.add(cqlPath(p))
   } else if (content.kind === 'address') {
@@ -228,6 +228,7 @@ function objectPageColumns(model, entityType, layout) {
   if (isDraftRoot(entityDef(model, entityType))) { cols.add('HasActiveEntity'); cols.add('HasDraftEntity'); cols.add('DraftMessages') }
   for (const p of pathsOf(layout.header?.title)) cols.add(cqlPath(p))
   for (const p of pathsOf(layout.header?.description)) cols.add(cqlPath(p))
+  for (const p of pathsOf([layout.header?.titleField?.timezone, layout.header?.descriptionField?.timezone])) cols.add(cqlPath(p))
   for (const facet of layout.headerFacets || []) collectFacetColumns(facet, cols)
   for (const facet of layout.sections || []) collectFacetColumns(facet, cols)
   for (const col of layout.headerActions || []) {

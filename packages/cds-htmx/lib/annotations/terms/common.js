@@ -25,7 +25,8 @@ module.exports = {
   IsCalendarYear: 'supported',
   IsCalendarMonth: 'supported',
   Masked: 'supported',
-  Timezone: 'supported',
+  Timezone: 'supported', // a date-time is shown in that zone, followed by its name
+  IsTimezone: 'supported', // the property is shown as the zone's name
   SemanticObject: 'supported', // a link on the value; the popover lists the launchpad's targets (`getLinks`)
   SemanticObjectMapping: 'supported', // the name the property is passed under to the target
   SemanticObjectUnavailableActions: 'supported', // actions of the object the popover does not offer

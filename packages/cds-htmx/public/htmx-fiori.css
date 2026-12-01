@@ -1289,3 +1289,35 @@ tr.hf-row--cut { opacity: 0.5; }
 .hf-table.hf-drop-target { outline: 2px dashed var(--sapContent_FocusColor, #0032a5); outline-offset: 2px; }
 .hf-table tr.hf-drop-before > td { box-shadow: inset 0 2px 0 var(--sapContent_FocusColor, #0032a5); }
 .hf-table tr.hf-drop-after > td { box-shadow: inset 0 -2px 0 var(--sapContent_FocusColor, #0032a5); }
+
+/* date, time and date-time inputs with their pickers (lib/render/temporal-input.js) */
+.hf-cell-with-node > .hf-temporal { flex: 1 1 auto; min-width: 0; }
+.htmx-fiori .hf-temporal .fd-input { min-width: 0; }
+.hf-temporal__zone { position: absolute; right: 2rem; top: 50%; transform: translateY(-50%); max-width: 3.5rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-style: italic; color: var(--sapContent_LabelColor, #556b82); pointer-events: none; z-index: 1; }
+.htmx-fiori .hf-temporal:has(.hf-temporal__zone) .fd-input { padding-right: 5.75rem; }
+.hf-datepop.hf-datepop--field { position: fixed; right: auto; bottom: auto; z-index: 100; max-height: calc(100vh - .5rem); overflow: auto; }
+.hf-datepop--datetime { width: 36rem; max-width: calc(100vw - .5rem); }
+.hf-datepop--field .hf-datepop__cal { min-height: 0; }
+.hf-datepop__panels { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; }
+.hf-datepop--datetime .hf-datepop__panels > .hf-datepop__cal { width: 18rem; }
+.hf-datepop--datetime .hf-datepop__panels > .hf-clock { border-left: 1px solid var(--sapGroup_TitleBorderColor, #d9d9d9); width: 18rem; }
+.hf-datepop--field .hf-datepop__buttons { flex: 0 0 auto; height: 2.5rem; }
+.hf-clock { width: 20rem; padding: .75rem 1rem; display: flex; flex-direction: column; align-items: center; gap: .75rem; }
+.hf-clock__top { display: flex; align-items: center; gap: .25rem; }
+.hf-clock__segment, .hf-clock__half button { height: 1.625rem; min-width: 2.25rem; background: none; border: 1px solid var(--sapButton_BorderColor, #bcc3ca); border-radius: .5rem; color: inherit; font: inherit; cursor: pointer; }
+.hf-clock__half { display: inline-flex; margin-left: .75rem; }
+.hf-clock__half button { border-radius: 0; }
+.hf-clock__half button:first-child { border-radius: .5rem 0 0 .5rem; }
+.hf-clock__half button:last-child { border-radius: 0 .5rem .5rem 0; }
+.hf-clock__segment.is-selected, .hf-clock__half button.is-selected { background: var(--sapButton_Selected_Background, #ebf8ff); border-color: var(--sapSelectedColor, #0064d9); color: var(--sapButton_Selected_TextColor, #0064d9); }
+.hf-clock__dial { position: relative; width: 16rem; height: 16rem; border-radius: 50%; cursor: pointer; border: 1px dotted var(--sapContent_LabelColor, #556b82); }
+.hf-clock__name { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--sapContent_LabelColor, #556b82); font-size: .875rem; pointer-events: none; }
+.hf-clock__mark { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; width: 1.875rem; height: 1.875rem; border-radius: 50%; font-size: .875rem; }
+.hf-clock__mark:hover { background: var(--sapList_Hover_Background, #eaecee); }
+.hf-clock__mark.is-selected { background: var(--sapSelectedColor, #0064d9); color: var(--sapContent_ContrastTextColor, #fff); }
+.hf-datepop--wide { width: 40rem; max-width: calc(100vw - 2rem); max-height: none; overflow: visible; }
+.hf-datepop__panels > .hf-datepop__moment { width: 20rem; display: flex; flex-direction: column; align-items: center; }
+.hf-datepop__moment > .hf-datepop__cal { width: 100%; }
+.hf-datepop__label { align-self: stretch; padding: .5rem 1rem 0; font-family: var(--sapFontBoldFamily, '72-Bold', '72', Arial, sans-serif); }
+.hf-datepop:has(.hf-datepop__moment) { max-height: 36rem; overflow: auto; }
+.hf-datepop--wide:has(.hf-datepop__moment) { overflow: auto; }

@@ -46,6 +46,12 @@ test('unrelated properties produce no visibility updates', () => {
 })
 
 test('the browser tab title follows the header title', () => {
-  assert.equal(titleIfChanged(layout, { ...row(1), title: 'New Name' }, ctx, ['title']), 'New Name')
+  // the form Fiori elements gives the launchpad: "<title> (<description>) - <type name>"
+  assert.equal(titleIfChanged(layout, { ...row(1), title: 'New Name' }, ctx, ['title']), 'New Name - Book')
   assert.equal(titleIfChanged(layout, row(1), ctx, ['stock']), null)
+  const described = { ...layout, header: { ...layout.header, description: { Value: { $Path: 'descr' } } } }
+  assert.equal(titleIfChanged(described, row(1), ctx, ['descr']), 'T (d) - Book')
+  const named = { ...ctx, t: (bundle, key) => key }
+  assert.equal(titleIfChanged(described, { ...row(1), title: '' }, named, ['title']), 'UnnamedObject (d) - Book')
+  assert.equal(titleIfChanged(layout, { ...row(1), title: '', HasActiveEntity: false }, named, ['title']), 'NewObjectTitle - Book')
 })

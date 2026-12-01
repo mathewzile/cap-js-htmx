@@ -1,4 +1,9 @@
 const { html } = require('./html')
+const cds = require('@sap/cds')
+const { formatTemporal } = require('../data/temporal')
+
+/** A cell of a value list: a date or time the way the user's locale writes it (the row's `data-value` stays the value). */
+const cell = (col, row) => formatTemporal(row[col.prop], col.type, { locale: cds.context?.locale, short: true }) ?? row[col.prop] ?? ''
 
 /** Value help for `@Common.ValueList` associations, measured against the FE reference app:
  *   - the field is an editable input with the value-help icon inside it (F4 or the icon opens the dialog)
@@ -28,7 +33,7 @@ function valueHelpRows(columns, rows, { valueProp, t, multi }) {
   return html`${rows.map(row => html`
     <tr class="hf-vh-row" data-value="${row[valueProp] ?? ''}" tabindex="0">
       ${multi ? html`<td class="hf-vh__check"><input type="checkbox" class="hf-checkbox" tabindex="-1" aria-label="${t('Select')}"></td>` : html``}
-      ${columns.map(col => html`<td>${row[col.prop] ?? ''}</td>`)}
+      ${columns.map(col => html`<td>${cell(col, row)}</td>`)}
     </tr>`)}`
 }
 
@@ -54,7 +59,7 @@ function valueHelpSuggest(columns, rows, { valueProp, t }) {
     <table role="listbox">
       <thead><tr>${columns.map(col => html`<th>${heading(col)}</th>`)}</tr></thead>
       <tbody>${rows.length
-        ? rows.map(row => html`<tr class="hf-suggest-row" role="option" data-value="${row[valueProp] ?? ''}">${columns.map(col => html`<td>${row[col.prop] ?? ''}</td>`)}</tr>`)
+        ? rows.map(row => html`<tr class="hf-suggest-row" role="option" data-value="${row[valueProp] ?? ''}">${columns.map(col => html`<td>${cell(col, row)}</td>`)}</tr>`)
         : html`<tr><td class="hf-suggest__empty" colspan="${columns.length}">${t('NoData')}</td></tr>`}</tbody>
     </table>
     <button type="button" class="hf-suggest__more" data-hf-show-all>${t('ShowAllItems')}</button>`

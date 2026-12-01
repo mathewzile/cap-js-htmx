@@ -30,13 +30,13 @@ A term the registry has no opinion about is reported as `unknown`: it is dropped
 | partial | `Chart`: an Object Page facet `<navigation>/@UI.Chart` is drawn as inline SVG from the navigation's rows (Column, Bar, their stacked forms, Line, Area, Pie, Donut; any other `ChartType` as columns). Not on the List Report, no micro charts, no drill-down, no `sap.viz` set |
 | ignored | `Badge`, `Note`, `Recommendations`, `QuickViewFacets`, `QuickCreateFacets`, `KPI`, `Spreadsheet` |
 
-`LineItem` records: `DataField`, `DataFieldWithUrl`, `DataFieldWithNavigationPath`, `DataFieldWithAction`, `DataFieldForAction` (toolbar, inline in the row, or determining in the footer) and `DataFieldForAnnotation`. Intent-based navigation (`DataFieldWithIntentBasedNavigation`) is rendered disabled.
+`LineItem` records: `DataField`, `DataFieldWithUrl`, `DataFieldWithNavigationPath`, `DataFieldWithAction`, `DataFieldForAction` (toolbar, inline in the row, or determining in the footer) and `DataFieldForAnnotation`. Intent-based navigation (`DataFieldWithIntentBasedNavigation`, `DataFieldForIntentBasedNavigation`) is described under [Known deviations](#known-deviations).
 
 ### Common
 
 | Status | Terms |
 |---|---|
-| supported | `Label`, `Heading`, `QuickInfo`, `Text`, `TextFor`, `SemanticKey`, `SemanticObject`, `SemanticObjectMapping`, `SemanticObjectUnavailableActions`, `FieldControl`, `ValueList`, `ValueListWithFixedValues`, `ValueListRelevantQualifiers`, `ValueListForValidation`, `SideEffects`, `Messages`, `IsActionCritical`, `DefaultValuesFunction`, `FilterDefaultValue`, `FilterExpressionRestrictions`, `DraftRoot`, `DraftNode`, `IsUpperCase`, `IsDigitSequence`, `IsCalendarDate`, `IsCalendarYear`, `IsCalendarMonth`, `Masked`, `Timezone` |
+| supported | `Label`, `Heading`, `QuickInfo`, `Text`, `TextFor`, `SemanticKey`, `SemanticObject`, `SemanticObjectMapping`, `SemanticObjectUnavailableActions`, `FieldControl`, `ValueList`, `ValueListWithFixedValues`, `ValueListRelevantQualifiers`, `ValueListForValidation`, `SideEffects`, `Messages`, `IsActionCritical`, `DefaultValuesFunction`, `FilterDefaultValue`, `FilterExpressionRestrictions`, `DraftRoot`, `DraftNode`, `IsUpperCase`, `IsDigitSequence`, `IsCalendarDate`, `IsCalendarYear`, `IsCalendarMonth`, `Masked`, `Timezone`, `IsTimezone` |
 | partial | `SAPObjectNodeType` |
 | ignored | `AddressViaNavigationPath` |
 
@@ -62,7 +62,7 @@ Fiori elements publishes no machine-readable list of what it supports, so this i
 | Vocabulary | Terms | Named in FE V4 docs | of those: supported | partial | ignored / missing | cds-htmx supported or partial (all terms) |
 |---|---|---|---|---|---|---|
 | UI | 61 | 43 | 25 | 1 | 17 | 27 |
-| Common | 105 | 56 | 25 | 1 | 30 | 30 |
+| Common | 105 | 56 | 25 | 1 | 30 | 31 |
 | Communication | 7 | 5 | 4 | 0 | 1 | 4 |
 | Hierarchy | 4 | 2 | 1 | 1 | 0 | 2 |
 | HTML5 | 3 | 3 | 1 | 0 | 2 | 1 |
@@ -136,9 +136,10 @@ Compared screen by screen with the Fiori elements apps (`npm run test:visual`, i
 - **Adapt Filters** has no List / Group tabs and no Edit and Sort buttons.
 - **Saved views:** Manage Views only deletes views (FE can also rename and set a default); the popover is not resizable.
 - **Filter value help** selects several values like FE, with the tabs and OK. The Define Conditions tab closes it and opens the Define Conditions dialog of the field instead of switching inside the dialog; the empty rows under the table are ruled across the whole width where FE rules only the width of the table.
-- **Date filters:** a date range filter is FE's dynamic date range (one input, the list of choices, the calendar). A filter for a single date and the date-time filters still use the browser's own date inputs. "Month" in the list is a month of the current year, and the calendar has no keyboard navigation of the days yet.
+- **Date filters** are FE's (compared with the Manage Catalogs apps): the dynamic date range for a date range, a single day (with the single-day choices only) and a date-time range (which adds "Date and Time", "From / To (Date and Time)" and the last / next minutes and hours), and a date-time picker for a single date-time. An operator means days of the user's time zone. What differs: text that is no date matches nothing (FE marks the input and refuses the search); "Month" in the list is a month of the current year; the calendar has no keyboard navigation of the days yet.
 - **Export menu** has only "Export"; FE also offers "Export as...".
-- **Date-times** are shown as ISO text; dates and numbers follow the request locale.
+- **Dates and times** are shown and edited as in FE (compared with the FE Manage Catalogs app, `app/manage-catalogs`): in table cells, form fields, header values, contact blocks and value help tables, in the request's locale; a `DateTime` or `Timestamp` in the browser's time zone (the page sends it in `X-Hf-Timezone`; a full page opened for the first time, before the script has run, is in UTC), or in the zone of `Common.Timezone`, followed by its name; a time without seconds in a table cell. Inputs show the same form, with FE's placeholder and a picker (calendar; clock; both for a date-time, also F4), read what the FE inputs accept (the locale's medium and short forms, ISO and eight-digit dates, "today"), answer with FE's message for anything else, and keep the draft from being saved while an input holds such a value. A `Common.IsTimezone` input takes the zone's id or name. What differs: the city in a time zone's name is the English one of its id (FE translates it: "Singapur"); a time zone input has no value help; the clock is drawn simpler than UI5's (no dragging); FE's masked time input has quirks that are not copied (an invalid time clears the stored one, "9:15" becomes 15:00 in German); the CSV export keeps the OData values; `Common.Timezone` on a property reached through a navigation is ignored (the browser's zone).
+- **Titles** are FE's: without a launchpad the browser tab keeps the app's name; in a launchpad the shell gets the type name and "<title> (<description>) - <type name>" ("New Object", "Unnamed Object"), which the launchpad shows in the tab.
 - **The two Manage Authors apps do not share annotations** (the FE one has no table title and its own date format, the htmx one has both), so some screens differ by what they are annotated with rather than by how they are drawn.
 - **Column layout (Manage Authors):** the columns, the separator, the gutters, the header with its column buttons above the title, the narrow list report and the active row marker are aligned with FE in the two-column layout. Not yet compared: edit mode and the draft dialogs of the Authors pages, and the toggle buttons FE puts in the narrow list report's toolbar.
 

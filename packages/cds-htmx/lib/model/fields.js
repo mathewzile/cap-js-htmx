@@ -23,6 +23,11 @@ function buildField(store, entityType, path, { label, withUnit = true } = {}) {
     path,
     cqlPath: cqlPath(path),
     numeric: NUMERIC_TYPES.has(element?.type), // numbers are shown and edited right-aligned
+    type: element?.type, // dates and times are formatted by it (data/temporal.js)
+    // `Common.Timezone`: the zone a date-time is shown in (a path, or a fixed id); `Common.IsTimezone`: the property holds one.
+    // (A path is relative to the property's own entity, so a field reached through a navigation keeps the browser's zone.)
+    timezone: path.includes('/') ? undefined : bag['@Common.Timezone'],
+    isTimezone: !!bag['@Common.IsTimezone'],
     label: label ?? bag['@Common.Label'] ?? humanize(path),
     quickInfo: bag['@Common.QuickInfo'],
     // `Common.SemanticObject`: the value is a link that offers the launchpad's targets for that object (a popover, `getLinks`)

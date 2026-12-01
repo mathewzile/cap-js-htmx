@@ -1,20 +1,24 @@
+const cds = require('@sap/cds')
 const { html, raw } = require('./html')
 const { evaluate } = require('../annotations/expressions')
 const { criticalityClass, formatAmount, formatNumber, formatBoolean, columnValue } = require('../data/format')
 const { valueHelpButton } = require('./value-help')
 const { objectStatus } = require('./table')
+const { formatTemporal, zoneName } = require('../data/temporal')
 const ids = require('./ids')
+const { temporalInput } = require('./temporal-input')
 
 /** A field's display text for one row/object (shared by table cells and Object Page form fields,
  *  §3.4 field renderer table: display-mode only, edit renderers deferred to Phase 5). */
-function fieldText(field, row) {
+function fieldText(field, row, { locale } = {}) {
   if (!field?.cqlPath) return ''
   const value = columnValue(row, field.cqlPath)
   if (value == null) return ''
   if (field.currency) return formatAmount(value, evaluate(field.currency, row))
   if (field.unit) return `${formatNumber(value, field)} ${evaluate(field.unit, row) ?? ''}`.trim()
   if (typeof value === 'boolean') return formatBoolean(value)
-  return String(value)
+  if (field.isTimezone) return zoneName(value, locale)
+  return formatTemporal(value, field.type, { locale, zone: evaluate(field.timezone, row) }) ?? String(value)
 }
 
 /** Horizon form label: "Label:" plus a red asterisk for mandatory fields. */
@@ -44,7 +48,7 @@ function isMandatory(field, row) {
 /** The `<input>`/`<textarea>` for one editable field (§3.4 field renderer table). Patches go
  *  straight to the server on change (`PATCH $field/:path`, §routes) -- the side-effects engine
  *  (Phase 6) is what eventually reacts to them; for now the control just round-trips its own value. */
-function fieldEditControl(field, row, { basePath, entitySetPath, valueListOptions, id, editMode, source }) {
+function fieldEditControl(field, row, { basePath, entitySetPath, valueListOptions, id, editMode, source, locale = cds.context?.locale }) {
   const value = row[field.cqlPath]
   // Draft: every change is PATCHed to the draft right away (the response carries the other places
   // that show the same value). Direct/create: plain inputs, the footer's Save sends them all.
@@ -75,6 +79,8 @@ function fieldEditControl(field, row, { basePath, entitySetPath, valueListOption
   if (typeof value === 'boolean') {
     return html`<input type="checkbox" class="hf-checkbox" ${common} ${value ? raw('checked') : html``}>`
   }
+  const temporal = temporalInput(field, row, value, { common, locale })
+  if (temporal) return temporal
   if (field.multiline) {
     return html`<textarea class="fd-textarea" ${common}>${value ?? ''}</textarea>`
   }
@@ -108,11 +114,11 @@ const escapeAttr = value => String(value ?? '').replace(/&/g, '&amp;').replace(/
 
 /** A property with `Common.SemanticObject`: its value is a link that opens a popover of the targets the launchpad has for that object
  *  (`getLinks`), the value passed as the parameter named like the property. The page script (`htmx-fiori.js`) does the rest. */
-const semanticLink = (field, text) => {
+const semanticLink = (field, text, value = text) => {
   const name = String(field.path).split('/').pop()
   const { mapping = {}, unavailableActions = [] } = field.semanticLink ?? {}
   // `Common.SemanticObjectMapping` renames the property for the target; `SemanticObjectUnavailableActions` are not offered
-  return html`<a href="#" class="fd-link hf-semantic-link" data-hf-semantic-object="${field.semanticObject}" data-hf-semantic-param="${mapping[name] ?? mapping[field.path] ?? name}" data-hf-semantic-value="${text}"${unavailableActions.length ? html` data-hf-semantic-unavailable="${unavailableActions.join(' ')}"` : html``}>${text}</a>`
+  return html`<a href="#" class="fd-link hf-semantic-link" data-hf-semantic-object="${field.semanticObject}" data-hf-semantic-param="${mapping[name] ?? mapping[field.path] ?? name}" data-hf-semantic-value="${value}"${unavailableActions.length ? html` data-hf-semantic-unavailable="${unavailableActions.join(' ')}"` : html``}>${text}</a>`
 }
 
 function intentButton(col, ctx = {}) {
@@ -129,7 +135,7 @@ function intentLink(col, text, ctx = {}) {
  *  empty values show '–'"). `facetId` namespaces the field's DOM id for side-effect targeting.
  *  In draft (edit) mode, editable fields render as inputs (§3.4 "inputs replace values"); criticality
  *  status fields and read-only/computed fields stay display-only. */
-function formField(col, row, { facetId, isDraft, editMode, basePath, entitySetPath, valueLists } = {}) {
+function formField(col, row, { facetId, isDraft, editMode, basePath, entitySetPath, valueLists, locale } = {}) {
   const editing = !!editMode || !!isDraft
   if (col.hidden && evaluate(col.hidden, row) === true) return html``
   if (isIntentAction(col)) return html`` // it is in the section's heading row, not a form field
@@ -137,7 +143,7 @@ function formField(col, row, { facetId, isDraft, editMode, basePath, entitySetPa
   if (!field) return html`` // DataFieldForAction/ForAnnotation aren't plain form fields -- their own facet content kind renders them
   const id = ids.opField(facetId ?? '', field.path)
   if (col.criticality) {
-    const text = fieldText(field, row)
+    const text = fieldText(field, row, { locale })
     const cls = criticalityClass(evaluate(col.criticality, row))
     return html`
       <div class="fd-form-item hf-field" id="${id}">
@@ -152,13 +158,13 @@ function formField(col, row, { facetId, isDraft, editMode, basePath, entitySetPa
       <div class="fd-form-item hf-field hf-field--edit" id="${id}" data-hf-field="${field.path}">
         ${fieldLabel(field.label, { mandatory, forId: inputId })}
         ${field.unitField && !isReadOnly(field.unitField, row, editMode) ? amountWithUnit(field, row, { basePath, entitySetPath, valueLists, inputId, id, editMode: editMode ?? 'draft' })
-          : fieldEditControl(field, row, { basePath, entitySetPath, valueListOptions: valueLists?.[field.path], id: inputId, editMode: editMode ?? 'draft' })}
+          : fieldEditControl(field, row, { basePath, entitySetPath, valueListOptions: valueLists?.[field.path], id: inputId, editMode: editMode ?? 'draft', locale })}
         <span class="hf-field__message" role="alert"></span>
       </div>`
   }
-  const text = fieldText(field, row)
+  const text = fieldText(field, row, { locale })
   const display = text === '' ? '–' : text
-  const shown = isIntentLink(col) && text !== '' ? intentLink(col, text, { basePath, entitySetPath }) : field.semanticObject && text !== '' && !editing ? semanticLink(field, text) : display
+  const shown = isIntentLink(col) && text !== '' ? intentLink(col, text, { basePath, entitySetPath }) : field.semanticObject && text !== '' && !editing ? semanticLink(field, text, String(columnValue(row, field.cqlPath))) : display
   return html`
     <div class="fd-form-item hf-field${field.multiline ? ' hf-field--multiline' : ''}" id="${id}">
       ${fieldLabel(field.label)}

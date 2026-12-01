@@ -5,6 +5,8 @@ const { formatKeys } = require('../keys')
 const ids = require('./ids')
 const { widthSpec } = require('./column-width')
 const { lockMarker } = require('./draft-lock')
+const { formatTemporal, zoneName } = require('../data/temporal')
+const { temporalInput } = require('./temporal-input')
 const { resolveElement } = require('../annotations/edm')
 const { canDelete } = require('../model/edit-capabilities')
 
@@ -40,7 +42,7 @@ function columnType(entityType, col) {
 }
 
 /** A value the way the user's locale shows it (FE formats with the OData type): grouped numbers with the scale the property has,
- *  dates as "Jul 30, 1818". A currency or unit is a part of its own, because the table aligns it in a column of its own. */
+ *  dates and times as "Jul 30, 1818" (`data/temporal.js`). A currency or unit is a part of its own, because the table aligns it in a column of its own. */
 function cellParts(col, row, { type, locale } = {}) {
   const field = col.field
   if (!field?.cqlPath) return { text: '' }
@@ -57,10 +59,9 @@ function cellParts(col, row, { type, locale } = {}) {
     const scale = field.scale ?? type.scale
     return { text: formatLocaleNumber(value, locale, scale ?? 0, scale ?? 20) }
   }
-  if (type?.type === 'cds.Date' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    try { return { text: new Intl.DateTimeFormat(locale || 'en', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`)) } } catch { /* the ISO text it is */ }
-  }
-  return { text: String(value) }
+  if (field.isTimezone) return { text: zoneName(value, locale) }
+  const temporal = formatTemporal(value, type?.type ?? field.type, { locale, zone: evaluate(field.timezone, row), short: true })
+  return { text: temporal ?? String(value) }
 }
 
 function formatLocaleNumber(value, locale, minimum, maximum) {
@@ -170,16 +171,19 @@ function headerCell(col, { basePath, entitySetPath, orderBy, numeric, sortable, 
 /** A section table's cell while the draft is edited (FE: every editable DataField column is an input in
  *  the row). Changes are PATCHed to the child's own draft; the cell has its own message key
  *  (`nav(rowKey).property`) so a value state can be shown on exactly this cell. */
-function editCell(col, row, { rowPath, rowKey, cls, numeric, node = html`` }) {
+function editCell(col, row, { rowPath, rowKey, cls, numeric, node = html``, locale }) {
   const { isMandatory } = require('./field')
   const field = col.field
   const path = field.path
   const id = `cell-${ids.sanitize(rowKey)}--${ids.sanitize(path)}`
   const mandatory = isMandatory(field, row)
-  return html`<td class="${cls}" data-hf-field="${rowKey}.${path}"><span class="hf-cell-with-node">${node}
-    <input type="text" class="fd-input${numeric ? ' hf-input--end' : ''}" id="${id}" name="${path}" value="${row[field.cqlPath] ?? ''}"${mandatory ? raw(' required') : html``}
+  const common = html`id="${id}" name="${path}"${mandatory ? raw(' required') : html``}
       hx-patch="${rowPath}/$field/${path}" hx-trigger="change" hx-include="this" hx-push-url="false" hx-swap="none"
-      hx-headers:inherited:append='{"X-Hf-Source":"${id}"}' aria-label="${field.label}">
+      hx-headers:inherited:append='{"X-Hf-Source":"${id}"}' aria-label="${field.label}"`
+  const input = temporalInput(field, row, row[field.cqlPath], { common, locale })
+    ?? html`<input type="text" class="fd-input${numeric ? ' hf-input--end' : ''}" ${common} value="${row[field.cqlPath] ?? ''}">`
+  return html`<td class="${cls}" data-hf-field="${rowKey}.${path}"><span class="hf-cell-with-node">${node}
+    ${input}
     <span class="hf-field__message" role="alert"></span></span>
   </td>`
 }
@@ -201,7 +205,7 @@ function dataCell(col, row, { bundle, t, isSemanticKey, numeric, index, edit, ro
   }
   if (edit && col.kind === 'UI.DataField' && col.field?.cqlPath && !col.field.cqlPath.includes('.')) {
     const { isReadOnly } = require('./field')
-    if (!isReadOnly(col.field, row, 'draft')) return editCell(col, row, { rowPath: edit.rowPath(row), rowKey, cls, numeric, node: tree && index === 0 ? treeNode(tree, { bundle, t }) : html`` })
+    if (!isReadOnly(col.field, row, 'draft')) return editCell(col, row, { rowPath: edit.rowPath(row), rowKey, cls, numeric, locale, node: tree && index === 0 ? treeNode(tree, { bundle, t }) : html`` })
   }
   const { text, unit } = cellParts(col, row, { type, locale })
   const badge = isSemanticKey ? draftStatusBadge(row, bundle, t, locale) : html``
@@ -210,7 +214,7 @@ function dataCell(col, row, { bundle, t, isSemanticKey, numeric, index, edit, ro
   // a DataFieldWithIntentBasedNavigation: the value is a link to the intent, the row is its context (the click must not open the row)
   const fieldRender = require('./field')
   const linked = fieldRender.isIntentLink(col) && rowPath && text !== '' ? fieldRender.intentLink(col, text, rowPath) : null
-  const semantic = !linked && col.field?.semanticObject && text !== '' && !edit ? fieldRender.semanticLink(col.field, text) : null
+  const semantic = !linked && col.field?.semanticObject && text !== '' && !edit ? fieldRender.semanticLink(col.field, text, String(columnValue(row, col.field.cqlPath))) : null
   const content = linked ?? semantic ?? (unit && !crit ? html`<span class="hf-amount"><span class="hf-amount__value">${text}</span><span class="hf-amount__unit">${unit}</span></span>` : objectStatus(crit, unit ? `${text} ${unit}` : text))
   return html`<td class="${cls}"${col.extra ? raw(' hidden') : html``}>${tree && index === 0 ? treeNode(tree, { bundle, t }) : html``}${content}${raw(badge.value)}</td>`
 }

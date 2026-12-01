@@ -73,7 +73,9 @@
     const { signal } = abort
     const language = options.language || navigator.language || 'en'
     const id = clientId()
-    const headers = { 'X-Htmx-Base': base, 'X-Htmx-App': app, 'Accept-Language': language }
+    // dates and times are rendered by the server, in the zone of this browser
+    const timeZone = global.Intl?.DateTimeFormat().resolvedOptions().timeZone
+    const headers = { 'X-Htmx-Base': base, 'X-Htmx-App': app, 'Accept-Language': language, ...(timeZone && { 'X-Hf-Timezone': timeZone }) }
     const shellUrl = `${base}${service}/$shell`
 
     let info
@@ -174,13 +176,23 @@
     // an empty route is the entry page (Back to the List Report)
     adapter.attach({ onRoute: route => { if (root.isConnected && decoded(route ?? '') !== decoded(current ?? '')) show(decoded(route ?? '')) } })
     // after htmx has applied the response's <title> (it does that right after htmx:after:swap)
-    document.addEventListener('htmx:finally:swap', e => {
-      if (!root.contains(e.target)) return
-      // As in Fiori elements: the List Report's tab is the app's name, an Object Page's is the server's "<object title> - <entity set>".
-      // In a launchpad the tab is the shell's title (not the iframe's document.title), so the same title goes to both.
-      if (appTitle && !root.querySelector('.hf-page--op')) document.title = appTitle
-      adapter.setTitle(document.title)
-    }, { signal })
+    // Titles as in Fiori elements. Without a launchpad the tab keeps the app's name on every page. In a launchpad the shell gets the
+    // app's name on the List Report, and on an Object Page the type name with "<title> (<description>) - <type name>" as the header
+    // text, which is what the launchpad puts in the browser tab. In columns the last page says it.
+    const syncTitle = () => {
+      if (!root.isConnected) return
+      const page = [...root.querySelectorAll('.hf-page--op .hf-op-title__text[data-hf-page-title]')].filter(el => !el.closest('[hidden]')).pop()
+      if (adapter.name !== 'flp') { if (appTitle) document.title = appTitle }
+      else if (page) adapter.setTitle(page.dataset.hfPageType || appTitle, { headerText: page.dataset.hfPageTitle })
+      else if (appTitle) adapter.setTitle(appTitle)
+    }
+    // the shell owns the tab: htmx does not apply a response's <title> (nor htmx-fiori.js an `hf:title`). A launchpad only rewrites
+    // the tab when the title it is given changes, so anything else written there would stay.
+    root.dataset.hfShell = ''
+    document.addEventListener('htmx:before:swap', e => { if (root.contains(e.target)) e.detail.ctx.title = undefined }, { signal })
+    document.addEventListener('htmx:finally:swap', e => { if (root.contains(e.target)) syncTitle() }, { signal })
+    // a change of the title itself (a field edited in a draft, a pushed side effect): after the new title is on the page
+    for (const name of ['hf:title', 'htmx:fe:sideEffects']) document.addEventListener(name, () => setTimeout(syncTitle, 0), { signal })
 
     // Started by another app's intent with parameters (`startup`): on a first visit without a route the server says where to open, the
     // object's page or the List Report with the parameters as filters (`$startup`), and that route is kept in the hash like any other
