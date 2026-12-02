@@ -6,7 +6,7 @@ const { formField, fieldText, fieldLabel, isIntentAction, intentButton } = requi
 const { isTemporal } = require('../data/temporal')
 const { lockMarker } = require('./draft-lock')
 const { rowsHtml, tableHead, columnVisibilityStyle, rowHref, treeAttributes, treeMoveButtons, treeExpandButtons, sectionGrowing } = require('./table')
-const { exportSplitButton } = require('./list-report')
+const { exportSplitButton, headerToggle, toolbarMenu } = require('./list-report')
 const { formatCount } = require('../data/format')
 const { criticalityClass } = require('../data/format')
 const { formatTemporal } = require('../data/temporal')
@@ -57,7 +57,7 @@ function dataPointBlock(label, dp, row, id, { field, locale } = {}) {
   else if (dp.Visualization === 'Rating') display = ratingIndicator(value, Number(dp.TargetValue ?? 5))
   else display = html`<span class="fd-object-number${cls ? ` fd-object-number--${cls}` : ''}">${String(value)}</span>`
   return html`
-    <div class="fd-form-item hf-field" id="${id}">
+    <div class="fd-form-item hf-field hf-field--datapoint" id="${id}">
       ${fieldLabel(dp.Title ?? label)}
       <span class="hf-field__value">${display}</span>
     </div>`
@@ -164,6 +164,7 @@ function tableBlock(facet, ctx) {
       <button type="button" class="fd-button fd-button--transparent hf-icon-button" data-hf-action="settings" aria-label="${t('ViewSettings')}" title="${t('ViewSettings')}"><i class="sap-icon--action-settings" aria-hidden="true"></i></button>
       <span class="hf-toolbar-separator"></span>
       ${exportSplitButton(tableUrl.replace(/\$table$/, '$export'), { bundle, t: (b, key) => t(key), action: paged ? 'export-section' : 'export-dom', attrs: html` data-hf-filename="${facet.label}"` })}
+      ${toolbarMenu(t('More'))}
     </div>
     ${columnVisibilityStyle(`#${sectionId}`, facet.content.columns, rows, { selectable })}
     <table class="fd-table hf-table" role="${tree ? 'treegrid' : 'table'}"${treeAttributes(miniLayout, ctx.basePath, rowSetPath)}${paged ? html` data-hf-table-url="${tableUrl}"` : html``}>
@@ -255,20 +256,30 @@ function anchorBar(sections) {
 function headerActions(actions, bundle, t, { basePath, entitySetPath, editMode, canEdit, canDelete, draftExists } = {}) {
   const opPath = `${basePath}/${entitySetPath}`
   const display = !editMode
-  return html`
-    <div class="hf-op-title__actions">
-      ${actions.map(col => {
-        const actionName = col.action?.split('.').pop()
-        return html`<button class="fd-button"
-          hx-post="${opPath}/$action/${actionName}" hx-target="#app" hx-swap="innerHTML show:window:top">${col.label}</button>`
-      })}
-      ${display && canEdit && !draftExists ? html`
+  // in order: the actions of the page, Edit, Delete. On a narrow screen only the main one stays (Edit, else the first action) and
+  // the others move into the "..." menu, as in FE; `order` keeps the wide arrangement
+  const buttons = [
+    ...actions.map(col => ({ label: col.label, html: html`<button class="fd-button"
+          hx-post="${opPath}/$action/${col.action?.split('.').pop()}" hx-target="#app" hx-swap="innerHTML show:window:top">${col.label}</button>` })),
+    ...(display && canEdit && !draftExists ? [{ main: true, html: html`
         <button class="fd-button fd-button--emphasized" aria-label="${t(bundle, 'Edit')}"
-          hx-post="${opPath}/$edit" hx-target="#app" hx-push-url="false" hx-swap="innerHTML show:window:top">${t(bundle, 'Edit')}</button>` : html``}
-      ${display && canDelete ? html`
+          hx-post="${opPath}/$edit" hx-target="#app" hx-push-url="false" hx-swap="innerHTML show:window:top">${t(bundle, 'Edit')}</button>` }] : []),
+    ...(display && canDelete ? [{ html: html`
         <button class="fd-button" aria-label="${t(bundle, 'Delete')}" ${draftExists ? raw('disabled') : html``}
           hx-delete="${opPath}" hx-target="#app" hx-push-url="false" hx-swap="innerHTML show:window:top"
-          ${confirmAttrs(t(bundle, 'ConfirmDeleteObject'), { bundle, t, title: 'Delete', ok: 'Delete', critical: true })}>${t(bundle, 'Delete')}</button>` : html``}
+          ${confirmAttrs(t(bundle, 'ConfirmDeleteObject'), { bundle, t, title: 'Delete', ok: 'Delete', critical: true })}>${t(bundle, 'Delete')}</button>` }] : [])
+  ]
+  const main = buttons.find(button => button.main) ?? buttons[0]
+  const others = buttons.filter(button => button !== main)
+  const at = button => buttons.indexOf(button)
+  const placed = button => html`<span class="hf-op-action" style="order:${at(button)}">${button.html}</span>`
+  return html`
+    <div class="hf-op-title__actions">
+      ${main ? placed(main) : html``}
+      ${others.length ? html`<div class="hf-popover hf-overflow">
+        <button type="button" class="fd-button fd-button--transparent hf-icon-button hf-overflow__toggle" data-hf-popover-toggle aria-haspopup="menu" aria-expanded="false" aria-label="${t(bundle, 'More')}" title="${t(bundle, 'More')}"><i class="sap-icon--overflow" aria-hidden="true"></i></button>
+        <div class="fd-popover__body hf-overflow__body" role="menu">${others.map(placed)}</div>
+      </div>` : html``}
     </div>`
 }
 
@@ -416,7 +427,8 @@ function objectPageFragment(layout, row, ctx) {
           })}
           ${ctx.fcl ? fclRender.columnButtons(ctx.fcl.column, { t: ctx.t, bundle: ctx.bundle, closeHref: ctx.fcl.closeHref, editing: !!editMode }) : html``}
         </div>
-        ${headerFacets.length ? html`<div class="hf-op-header__content">${headerFacets.map(f => facetBlock(f, row, fullCtx, { asSection: false }))}</div>` : html``}
+        ${headerFacets.length ? html`<div class="hf-op-header__content">${headerFacets.map(f => facetBlock(f, row, fullCtx, { asSection: false }))}</div>
+        <div class="hf-op-header__toggle">${headerToggle()}</div>` : html``}
         ${anchorBar(visibleSections)}
       </header>
       <div class="hf-page__content hf-op-content">

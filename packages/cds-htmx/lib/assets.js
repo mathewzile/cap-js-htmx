@@ -1,12 +1,9 @@
 const fs = require('fs')
 const path = require('path')
-const zlib = require('zlib')
 const crypto = require('crypto')
-const { promisify } = require('util')
 const express = require('express')
 
-const brotli = promisify(zlib.brotliCompress)
-const gzip = promisify(zlib.gzip)
+const { pickEncoding, compress } = require('./compression')
 
 function distDirOf(name, sampleFile) {
   return path.dirname(require.resolve(`${name}/${sampleFile}`))
@@ -15,8 +12,8 @@ function distDirOf(name, sampleFile) {
 const COMPRESSIBLE = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' }
 const MIN_BYTES = 1024
 
-/** Static files with `Accept-Encoding` handling (brotli, else gzip). Only this asset router compresses: a
- *  global compression middleware would buffer the SSE stream. The compressed body is made once per file and
+/** Static files with `Accept-Encoding` handling (zstd, else brotli, else gzip; the pages are compressed by `compression.js`, which
+ *  leaves the SSE stream alone). The compressed body is made once per file and
  *  modification time and kept in memory (`fundamental-styles.css` is 1.7 MB, 152 KB gzipped). Anything that is
  *  not a text asset, or that the client takes uncompressed, falls through to `express.static`. */
 function compressedStatic(dir, { maxAge = 3600, immutable = false } = {}) {
@@ -27,7 +24,7 @@ function compressedStatic(dir, { maxAge = 3600, immutable = false } = {}) {
     try {
       const type = COMPRESSIBLE[path.extname(req.path)]
       const accept = String(req.headers['accept-encoding'] || '')
-      const encoding = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null
+      const encoding = pickEncoding(accept)
       if (!type || !encoding || (req.method !== 'GET' && req.method !== 'HEAD')) return fallback(req, res, next)
 
       const file = path.join(dir, decodeURIComponent(req.path))
@@ -39,9 +36,7 @@ function compressedStatic(dir, { maxAge = 3600, immutable = false } = {}) {
       let entry = cache.get(key)
       if (!entry || entry.mtimeMs !== stat.mtimeMs) {
         const source = await fs.promises.readFile(file)
-        const body = encoding === 'br'
-          ? await brotli(source, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: source.length } })
-          : await gzip(source, { level: 9 })
+        const body = await compress(encoding, source, 'best')
         cache.set(key, entry = { mtimeMs: stat.mtimeMs, body, etag: `W/"${stat.mtimeMs.toString(36)}-${stat.size.toString(36)}-${encoding}"` })
       }
 

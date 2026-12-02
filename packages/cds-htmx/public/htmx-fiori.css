@@ -521,6 +521,42 @@ html:has(body.htmx-fiori), body.htmx-fiori {
 }
 .hf-op-title__draft i { font-size: .75rem; color: inherit; margin-left: .25rem; }
 
+/* a narrow header (the column or the window): the actions but the main one are in the "..." menu */
+.hf-op-header { container-type: inline-size; }
+.hf-popover.hf-overflow, .hf-popover.hf-overflow > .hf-overflow__body, .hf-op-action { display: contents; }
+.hf-popover.hf-overflow > .hf-overflow__toggle { display: none; }
+/* a table toolbar keeps its items on one line at their own width; what does not fit is moved into the "..." menu by the page script */
+/* contain: the items of a toolbar not yet fitted must not set the width of what is around it (a column that opens grows from nothing) */
+.hf-table-toolbar { min-width: 0; contain: inline-size; }
+.hf-table-toolbar > * { flex-shrink: 0; }
+.hf-table-toolbar > .hf-spacer { flex-shrink: 1; min-width: 0; }
+.hf-popover.hf-more { display: inline-block; position: relative; }
+.hf-popover.hf-more[hidden] { display: none; }
+.hf-popover.hf-more > .hf-more__body { display: none; position: absolute; top: 100%; inset-inline-end: 0; left: auto; z-index: 30; flex-direction: column; align-items: stretch; gap: .25rem; min-width: 15rem; margin-top: .25rem; padding: .5rem; background: var(--sapGroup_ContentBackground, #fff); border-radius: var(--sapElement_BorderCornerRadius, .75rem); box-shadow: 0 0 0 1px rgba(34, 53, 72, .48), 0 .625rem 1.875rem rgba(34, 53, 72, .25); }
+.hf-popover.hf-more.is-open > .hf-more__body { display: flex; }
+.hf-more__body > .fd-button { width: 100%; justify-content: flex-start; gap: .5rem; border-color: transparent; background: none; box-shadow: none; }
+.hf-more__body > .fd-button:hover { background: var(--sapList_Hover_Background, #eaecee); }
+.hf-more__body > .hf-icon-button[aria-label]::after { content: attr(aria-label); font-size: .875rem; }
+.hf-more__body > .hf-toolbar-separator { display: none; }
+.hf-table-toolbar--section .hf-more__body > .hf-section-search { flex: 0 0 auto; width: 100%; margin: 0; }
+/* on a phone the one column left takes the width there is (its measured width could be wider than the screen) */
+@container hf-table (max-width: 599px) {
+  .htmx-fiori .hf-table.hf-table--sized thead .hf-th.hf-col-0 { width: auto !important; }
+}
+@container (max-width: 599px) {
+  .hf-popover.hf-overflow { display: inline-block; position: relative; }
+  .hf-popover.hf-overflow > .hf-overflow__toggle { display: inline-flex; }
+  .hf-popover.hf-overflow > .hf-overflow__body { display: none; position: absolute; top: 100%; inset-inline-end: 0; left: auto; z-index: 30; flex-direction: column; gap: .25rem; min-width: 8rem; margin-top: .25rem; padding: .5rem; background: var(--sapGroup_ContentBackground, #fff); border-radius: var(--sapElement_BorderCornerRadius, .75rem); box-shadow: 0 0 0 1px rgba(34, 53, 72, .48), 0 .625rem 1.875rem rgba(34, 53, 72, .25); }
+  .hf-popover.hf-overflow.is-open > .hf-overflow__body { display: flex; }
+  .hf-overflow__body .hf-op-action { display: block; }
+  .hf-overflow__body .fd-button { width: 100%; justify-content: flex-start; border-color: transparent; background: none; box-shadow: none; }
+  .hf-overflow__body .fd-button:hover { background: var(--sapList_Hover_Background, #eaecee); }
+}
+/* the title of a phone is smaller (FE: 1.25rem), and the page header gives up its content once the page is scrolled and the header is not pinned */
+@container (max-width: 599px) {
+  .hf-op-title__heading { font-size: 1.25rem; line-height: 1.5rem; }
+}
+.hf-page--snapped:not(.hf-page--pinned) .hf-op-header__content { display: none; }
 .hf-op-title__actions {
   display: flex;
   align-items: center;
@@ -536,6 +572,17 @@ html:has(body.htmx-fiori), body.htmx-fiori {
   padding: 0 0 1rem 4rem;
 }
 .hf-header-facet .hf-form { display: block; }
+/* a data point in the header: its title in bold, its value large and light (FE's ObjectNumber of the header); with an avatar before the title the facets are indented to the title */
+.hf-header-facet .hf-field--datapoint { padding: 0; gap: .5rem; }
+.hf-header-facet .hf-field--datapoint .hf-field__label { color: var(--sapTextColor, #131e29); font-family: var(--sapFontBoldFamily, '72-Bold', '72', Arial, sans-serif); }
+.hf-header-facet .hf-field--datapoint .hf-field__label-text::after { content: none; }
+.hf-header-facet .hf-field--datapoint .hf-field__value { font-family: var(--sapFontLightFamily, '72-Light', '72', Arial, sans-serif); font-size: 1.5rem; line-height: 2rem; }
+.hf-op-header:not(:has(.hf-avatar)) .hf-op-header__content { padding-left: 0; }
+.hf-header-facet .hf-field--datapoint .fd-object-number { font: inherit; line-height: inherit; }
+/* the collapse and pin buttons sit on a line of their own between the header content and the anchor bar (FE) */
+.hf-op-header__toggle { position: relative; height: .75rem; }
+.hf-op-header__toggle .hf-header-toggle { top: 50%; bottom: auto; transform: translate(-50%, -50%); }
+.hf-page--collapsed .hf-op-header__content { display: none; }
 .hf-header-facet .hf-section__card { padding: 0; }
 
 .hf-anchor-bar { height: 2.75rem; }
@@ -578,7 +625,7 @@ html:has(body.htmx-fiori), body.htmx-fiori {
 
 .hf-section__title {
   margin: 0;
-  padding: 0 0 0 1rem;
+  padding: 0 0 0 max(0rem, calc(var(--hf-pad) - 2rem)); /* in line with the card below it, and 1rem inside the 3rem gutter of a wide screen (FE) */
   font-family: var(--sapFontBoldFamily, '72-Bold', '72', Arial, sans-serif);
   font-weight: normal;
   font-size: 1.25rem;
@@ -593,7 +640,7 @@ html:has(body.htmx-fiori), body.htmx-fiori {
 .hf-section__card {
   background: var(--sapGroup_ContentBackground, #fff);
   border-radius: var(--sapElement_BorderCornerRadius, .75rem);
-  padding: .75rem 1.75rem 2rem;
+  padding: .75rem max(.75rem, min(1.75rem, calc(var(--hf-pad) - .25rem))) 2rem; /* 12px on a phone, 28px from tablet size on */
 }
 
 .hf-section--table .hf-table-toolbar--section {
@@ -604,17 +651,17 @@ html:has(body.htmx-fiori), body.htmx-fiori {
   border-bottom: 1px solid var(--sapList_HeaderBorderColor, #a8b3bd);
 }
 .hf-section--table .hf-table-toolbar--section { padding: 0 .75rem 0 0; }
-.hf-section--table .hf-table-toolbar--section .hf-section__title { padding: 0 0 0 1rem; }
+.hf-section--table .hf-table-toolbar--section .hf-section__title { padding: 0 0 0 max(0rem, calc(var(--hf-pad) - 2rem)); }
 .hf-section--table .hf-table thead .fd-table__cell:first-child { padding-left: 1rem; }
 .hf-section--table .hf-table tbody .fd-table__cell:first-child { padding-left: 1rem; }
 .hf-section--table .hf-table .fd-table__cell--checkbox:first-child { padding-left: .5rem; }
 
-/* FE's ColumnLayout: one form container flows over 1 to 4 columns by the width it has (M 2, L 3, XL 4), balanced like CSS columns */
+/* FE's ColumnLayout: one form container flows over 1, 3, 4 or 6 columns by the width it has (below 600px, from 600, 1024 and 1440:
+   read from the DOM of the sample FE apps), balanced like CSS columns */
 .hf-form { display: block; column-count: 1; column-gap: 1.5rem; }
-@container hf-opc (min-width: 536px) { .hf-form { column-count: 2; } }
-@container hf-opc (min-width: 960px) { .hf-form { column-count: 3; } }
-/* FE shows 4 columns once the form itself is about 1050px wide (measured on Manage Authors and Manage Books: the form is 56px narrower than this container) */
-@container hf-opc (min-width: 1100px) { .hf-form { column-count: 4; } }
+@container hf-opc (min-width: 632px) { .hf-form { column-count: 3; } }
+@container hf-opc (min-width: 1056px) { .hf-form { column-count: 4; } }
+@container hf-opc (min-width: 1472px) { .hf-form { column-count: 6; } }
 .hf-op-content { container: hf-opc / inline-size; }
 
 /* the server groups the fields into columns; the browser does that now */
@@ -1253,9 +1300,9 @@ tr.hf-row--cut { opacity: 0.5; }
   .hf-filter { flex-basis: 100%; min-width: 0; }
   .hf-filter-bar__actions { flex: 1 1 100%; justify-content: flex-end; }
   /* toolbars and the anchor bar scroll sideways instead of squeezing (UI5's overflow toolbar collapses them into a menu) */
-  .hf-table-toolbar { overflow-x: auto; scrollbar-width: none; }
-  .hf-table-toolbar > * { flex-shrink: 0; }
   .hf-anchor-bar__tabs { overflow-x: auto; scrollbar-width: none; }
+  /* a table wider than the screen is cut at its section, the page does not scroll sideways (the menu of the toolbar goes down, not aside) */
+  .hf-section--table { overflow-x: clip; }
   /* dialogs fill the screen on a phone */
   .hf-dialog, .hf-dialog--value-help { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
 }

@@ -182,6 +182,8 @@ Routes (`lib/HtmxAdapter.js`): `/:Set` (List Report or Object Page), `/:Set/$tab
 (SSE) and `$playground` are the service-level routes. Writes need the `HX-Request` header plus the CSRF token, so a form or
 image on another site cannot trigger them.
 
+Answers of 1 KB or more (HTML and CSV) are compressed by what the browser accepts; the compression wraps `res.send` only, so the SSE stream is not buffered. Each request also carries the browser's time zone (`X-Hf-Timezone`), in which dates and times are shown and read.
+
 ## 5. Phase 8 in pictures
 
 **Filters, tables and dialogs.** Filter bar with value help, column menu and View Settings are the same widgets as FE. The List Report loads the next rows by itself when the table is scrolled to its end (the
@@ -221,6 +223,9 @@ launchpad the theme and animation mode come from UI5.
 | Annotations -> layout | `lib/model/*`, cache in `lib/model/cache.js` |
 | Layout + data -> HTML | `lib/render/*`, `lib/data/*` |
 | Browser start-up | `packages/cds-htmx-shell/shell/{shell,standalone,flp,hx-csrf}.js`, `Component.js` |
+| Compression of pages and static assets | `lib/compression.js`, `lib/assets.js` |
+| Dates, times and time zones: display and parsing | `lib/data/temporal.js`, inputs in `lib/render/temporal-input.js` |
+| Page behaviour in the browser (header, toolbar overflow, pickers, filters) | `public/htmx-fiori.js`, `public/htmx-tables.js` |
 
 ## 4. Limits to know
 
