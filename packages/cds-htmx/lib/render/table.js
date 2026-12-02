@@ -333,8 +333,8 @@ function treeMoveButtons(hierarchy, { scope, moveUrl, label }) {
 function treeExpandButtons(label) {
   const button = (attr, icon, key) => html`<button type="button" class="fd-button fd-button--transparent hf-icon-button" ${attr} aria-label="${label(key)}" title="${label(key)}"><i class="sap-icon--${icon}" aria-hidden="true"></i></button>`
   return html`<span class="hf-toolbar-separator"></span>
-      ${button(html`data-hf-tree-expand-all`, 'expand-all', 'ExpandAll')}
-      ${button(html`data-hf-tree-collapse-all`, 'collapse-all', 'CollapseAll')}`
+      ${button(html`data-hf-tree-collapse-all`, 'collapse-all', 'CollapseAll')}
+      ${button(html`data-hf-tree-expand-all`, 'expand-all', 'ExpandAll')}`
 }
 
 

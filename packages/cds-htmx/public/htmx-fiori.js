@@ -25,22 +25,108 @@ document.addEventListener('DOMContentLoaded', hfSyncStream)
 document.addEventListener('hf:ready', hfSyncStream) // the shell (a page the plugin does not own) loads these scripts after DOMContentLoaded
 document.addEventListener('htmx:after:swap', hfSyncStream)
 
+// ---------- the page header: collapse, pin, and the snapping of a scrolled Object Page ----------
+/** The arrow says what a click does: it collapses a header whose content shows, and expands one that is collapsed or snapped. */
+function hfHeaderArrow(page) {
+  const button = page.querySelector('[data-hf-toggle-header]')
+  if (!button) return
+  const hidden = page.classList.contains('hf-page--collapsed') || (page.classList.contains('hf-page--snapped') && !page.classList.contains('hf-page--pinned'))
+  button.setAttribute('aria-label', hidden ? 'Expand Header' : 'Collapse Header')
+  button.querySelector('i').className = hidden ? 'sap-icon--slim-arrow-down' : 'sap-icon--slim-arrow-up'
+}
+
+const hfScrollTopOf = page => {
+  for (let node = page.parentElement; node; node = node.parentElement) if (node.scrollTop) return node.scrollTop
+  return 0
+}
+
 document.addEventListener('click', e => {
   const toggle = e.target.closest('[data-hf-toggle-header]')
   if (toggle) {
     const page = toggle.closest('.hf-page')
-    const collapsed = page.classList.toggle('hf-page--collapsed')
-    toggle.setAttribute('aria-label', collapsed ? 'Expand Header' : 'Collapse Header')
-    toggle.querySelector('i').className = collapsed ? 'sap-icon--slim-arrow-down' : 'sap-icon--slim-arrow-up'
+    if (page.classList.contains('hf-page--snapped') && !page.classList.contains('hf-page--collapsed') && !page.classList.contains('hf-page--pinned')) {
+      page.classList.remove('hf-page--snapped') // expand a header the scrolling took away; it stays until the page is scrolled on
+      page.dataset.hfHeldAt = hfScrollTopOf(page)
+    } else {
+      page.classList.remove('hf-page--snapped')
+      page.classList.toggle('hf-page--collapsed')
+    }
+    hfHeaderArrow(page)
     return
   }
   const pin = e.target.closest('[data-hf-pin-header]')
   if (pin) {
-    const pinned = pin.closest('.hf-page').classList.toggle('hf-page--pinned')
+    const page = pin.closest('.hf-page')
+    const pinned = page.classList.toggle('hf-page--pinned')
     pin.querySelector('i').className = pinned ? 'sap-icon--pushpin-on' : 'sap-icon--pushpin-off'
-    return
+    hfHeaderArrow(page)
   }
 })
+
+// Scrolling an Object Page that has header content takes the content away (FE's dynamic page snaps its header), unless the header is
+// pinned; back at the top it is there again. The two thresholds differ so it does not flicker when the page gets shorter by the header.
+document.addEventListener('scroll', e => {
+  const scroller = e.target === document ? document.scrollingElement : e.target
+  const page = scroller?.querySelector?.('.hf-page--op') // the element that scrolls contains the page; a list that scrolls inside it does not
+  if (!page?.querySelector('.hf-op-header__content') || page.classList.contains('hf-page--collapsed')) return
+  const top = scroller.scrollTop
+  if (page.dataset.hfHeldAt !== undefined) {
+    if (Math.abs(top - Number(page.dataset.hfHeldAt)) < 80 && top >= 4) return
+    delete page.dataset.hfHeldAt
+  }
+  if (top > 80) page.classList.add('hf-page--snapped')
+  else if (top < 4) page.classList.remove('hf-page--snapped')
+  hfHeaderArrow(page)
+}, true)
+
+// ---------- table toolbars: what does not fit goes into the "..." menu, from the end, as FE's overflow toolbar does ----------
+function hfFitToolbar(toolbar) {
+  const more = toolbar.querySelector(':scope > .hf-more')
+  if (!more || more.classList.contains('is-open')) return // an open menu is not rearranged under the pointer
+  const body = more.querySelector('.hf-more__body')
+  while (body.firstChild) toolbar.insertBefore(body.firstChild, more)
+  more.hidden = true
+  const excess = () => toolbar.scrollWidth - toolbar.clientWidth
+  if (!toolbar.clientWidth || excess() <= 1) return
+  more.hidden = false
+  // measured once and then moved in one go: a layout per moved item is what makes an opening column stutter
+  let over = excess()
+  const gap = parseFloat(getComputedStyle(toolbar).columnGap) || 0
+  const items = [...toolbar.children].filter(child => child !== more && !child.matches('.hf-table-toolbar__title, .hf-section__title, .hf-spacer'))
+  const widths = items.map(item => {
+    const style = getComputedStyle(item)
+    return item.offsetWidth ? item.offsetWidth + parseFloat(style.marginLeft) + parseFloat(style.marginRight) + gap : 0
+  })
+  let first = items.length
+  while (first > 0 && over > 1) over -= widths[--first]
+  body.append(...items.slice(first))
+}
+
+const hfToolbarWatch = new ResizeObserver(entries => {
+  for (const toolbar of new Set(entries.map(entry => entry.target.closest('.hf-table-toolbar')))) if (toolbar) hfFitToolbar(toolbar)
+})
+const hfWatched = new WeakSet()
+function hfFitToolbars() {
+  for (const toolbar of document.querySelectorAll('.hf-table-toolbar')) {
+    // the toolbar changes with the width of the page, its title with the counts
+    for (const node of [toolbar, toolbar.querySelector(':scope > .hf-table-toolbar__title, :scope > .hf-section__title')]) {
+      if (node && !hfWatched.has(node)) {
+        hfWatched.add(node)
+        hfToolbarWatch.observe(node)
+      }
+    }
+  }
+}
+// A new toolbar is fitted by the observer, which runs after the browser has laid the page out. A swap can also change the items of a
+// toolbar that stays: those are measured a frame later, not inside the swap (measuring there ends a column's opening animation).
+function hfRefitToolbars() {
+  hfFitToolbars()
+  requestAnimationFrame(() => requestAnimationFrame(() => document.querySelectorAll('.hf-table-toolbar').forEach(hfFitToolbar)))
+}
+document.addEventListener('DOMContentLoaded', hfRefitToolbars)
+document.addEventListener('hf:ready', hfRefitToolbars)
+document.addEventListener('htmx:after:swap', hfRefitToolbars)
+document.fonts?.ready.then(hfRefitToolbars)
 
 // The hash is the app's route in the shell (and the launchpad's), so an anchor bar tab is not a link to an element: it scrolls to
 // the section. In the capture phase on window, ahead of any other listener (the launchpad treats a click on a hash link as a
@@ -163,6 +249,8 @@ function hfClosePopovers(except) {
 
 function hfTogglePopover(e) {
   const toggle = e.target.closest('[data-hf-popover-toggle]')
+  // typing in the search, or opening a menu, inside the "..." menu of a toolbar keeps that menu open
+  if (!toggle && e.target.closest('.hf-more__body') && e.target.closest('.hf-section-search, .hf-split-button')) return
   const popover = toggle?.closest('.hf-popover')
   hfClosePopovers(popover)
   if (!popover) return

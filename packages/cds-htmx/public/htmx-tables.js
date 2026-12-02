@@ -943,7 +943,7 @@
       box.checked = true
       box.dispatchEvent(new Event('change', { bubbles: true }))
     }
-    const actions = [...toolbar.querySelectorAll(':scope > button.fd-button:not(.hf-icon-button)')].map(button => ({
+    const actions = [...toolbar.querySelectorAll(':scope > button.fd-button:not(.hf-icon-button), :scope > .hf-more > .hf-more__body > button.fd-button:not(.hf-icon-button)')].map(button => ({
       text: button.textContent.trim(), icon: button.hasAttribute('data-hf-tree-cut') ? 'scissors' : button.hasAttribute('data-hf-tree-paste') ? 'paste' : button.hasAttribute('data-hf-needs-selection') ? 'delete' : 'add', disabled: button.disabled, run: () => button.click()
     })).filter(a => a.text)
     const entries = [...actions]

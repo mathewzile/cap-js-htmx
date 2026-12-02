@@ -7,6 +7,16 @@ const { formatCount } = require('../data/format')
 const { canCreate, canDelete, canEdit } = require('../model/edit-capabilities')
 
 /** FE's export control: the Excel button exports at once, its arrow opens the menu of export choices. */
+/** The "..." menu of a table toolbar, empty and hidden: the page script moves into it, from the end, the items the toolbar has no
+ *  room for (FE's overflow toolbar). */
+function toolbarMenu(label) {
+  return html`
+    <div class="hf-popover hf-more" hidden>
+      <button type="button" class="fd-button fd-button--transparent hf-icon-button hf-more__toggle" data-hf-popover-toggle aria-haspopup="menu" aria-expanded="false" aria-label="${label}" title="${label}"><i class="sap-icon--overflow" aria-hidden="true"></i></button>
+      <div class="fd-popover__body hf-more__body" role="group"></div>
+    </div>`
+}
+
 function exportSplitButton(exportUrl, { bundle, t, action = 'export', attrs = html`` }) {
   return html`
     <div class="hf-split-button hf-popover">
@@ -52,6 +62,7 @@ function toolbar({ typeNamePlural, count, basePath, entitySetPath, bundle, t, ed
         aria-label="${t(bundle, 'ViewSettings')}" title="${t(bundle, 'ViewSettings')}"><i class="sap-icon--action-settings" aria-hidden="true"></i></button>
       <span class="hf-toolbar-separator"></span>
       ${exportSplitButton(`${basePath}/${entitySetPath}/$export`, { bundle, t })}
+      ${toolbarMenu(t(bundle, 'More'))}
     </div>
   `
 }
@@ -127,4 +138,4 @@ function rowsOnly(layout, rows, ctx) {
   return html`${raw(rowsHtml(layout, rows, { ...ctx, selectable: isSelectable(layout) }).value)}`
 }
 
-module.exports = { listReportFragment, tablePartial, toolbar, rowsOnly, moreChildrenRow, exportSplitButton }
+module.exports = { listReportFragment, tablePartial, toolbar, rowsOnly, moreChildrenRow, exportSplitButton, headerToggle, toolbarMenu }
